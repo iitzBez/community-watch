@@ -187,12 +187,12 @@ function draw() {
   document.body.classList.toggle('duty', !!S.duty.me);
   const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${views[S.view]()}`);
   if (out === drawn || radio.wanted && $('#ptt') && S.view === 'radio' && patchRadio()) return;
-  const y = view.scrollTop, open = [...view.querySelectorAll('details')].map(d => d.open);
+  const y = view.scrollTop, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
   const typed = $('#find')?.value;
   view.innerHTML = drawn = out;
   if (typed && $('#find')) { $('#find').value = typed; findSection(typed); }
   view.scrollTop = y;
-  view.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
+  view.querySelectorAll('details').forEach((d, i) => { if (open.has(key(d, i))) d.open = true; });
 }
 // While a finger holds the talk button it must not be replaced, or the phone loses the touch.
 function patchRadio() {
@@ -294,19 +294,25 @@ const views = {
   // ------------------------------------------------------------ coordinator
   coordinator() {
     if (!ui.members) return html`<h1>Members</h1><p>Loading</p>`;
-    const waiting = ui.members.filter(m => m.status === 'pending'), rest = ui.members.filter(m => m.status !== 'pending');
+    const waiting = ui.members.filter(m => m.status === 'pending'), rest = ui.members.filter(m => m.status !== 'pending').sort((a, b) => `${a.first} ${a.last}`.localeCompare(`${b.first} ${b.last}`));
     const act = (m, a, label, cls = 'quiet') => html`<button class="${cls} small" data-act="member" data-id="${m.id}" data-do="${a}">${label}</button>`;
-    const card = m => html`<article class="member"><h3>${m.first} ${m.last}</h3><p>${m.house} ${m.street}<br><a href="tel:${m.phone}">${m.phone}</a></p>
+    const card = m => html`<article class="member"><h3>${m.first} ${m.last}</h3>${about(m)}</article>`;
+    // One line per member; tapping it opens the rest.
+    const row = m => html`<details class="person" id="m-${m.id}" data-find="${`${m.first} ${m.last} ${m.house} ${m.street}${m.coordinator ? ' coordinator' : ''}`.toLowerCase()}" data-phone="${m.phone.replace(/^\+27/, '0')}">
+      <summary><b>${m.first} ${m.last}</b>${m.coordinator && html`<em>Coordinator</em>`}<span>${m.house} ${m.street}</span></summary>${about(m)}</details>`;
+    const about = m => html`<p>${m.house} ${m.street}<br><a href="tel:${m.phone}">${m.phone}</a></p>
       <p class="meta">${m.gpsAt ? m.streetListed ? `GPS check: ${Math.round(m.gpsDistance)} m from ${m.street}, ${day(m.gpsAt)} ${time(m.gpsAt)}` : 'GPS check: inside the area' : 'GPS check not done yet'}</p>
       ${!m.streetListed && html`<p class="warn">This street is not on the map. Check the address yourself.</p>`}${m.sameAddress.length > 0 && html`<p class="warn">Same address as ${m.sameAddress.join(', ')}.</p>`}
       <div class="row">${m.status === 'pending' ? html`${act(m, 'approve', 'Approve', 'primary')}${act(m, 'reject', 'Reject')}` : m.id === S.me.id ? html`<span class="meta">This is you</span>` : html`
         ${m.status === 'active' && html`${act(m, m.coordinator ? 'demote' : 'promote', m.coordinator ? 'Remove as coordinator' : 'Make coordinator')}${act(m, 'suspend', 'Suspend')}`}
         ${m.status === 'suspended' && act(m, 'reinstate', 'Reinstate')}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
-        ${act(m, 'password', 'Reset password')}`}</div></article>`;
+        ${act(m, 'password', 'Reset password')}`}</div>`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
     return html`<h1>Members</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
-      ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<h2>${v} (${l.length})</h2>${l.map(card)}`; })}
+      <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
+      ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<section><h2>${v} (${l.length})</h2><div class="people">${l.map(row)}</div></section>`; })}
+      <p id="nofind" hidden>No member matches. Check the spelling, or try part of the name.</p>
       ${ui.audit?.length > 0 && html`<h2>Coordinator actions</h2><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul>`}`;
   }
 };
@@ -534,11 +540,12 @@ document.addEventListener('contextmenu', e => { if (e.target.closest('#ptt')) e.
 document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target.id === 'ptt') { e.preventDefault(); if (!e.repeat) talk(); } });
 document.addEventListener('keyup', e => { if (e.code === 'Space') stopTalking(); });
 view.addEventListener('input', e => { if (e.target.id === 'find') findSection(e.target.value); });
-/** Hides sections without the typed words. Done here and not in draw(), so the keyboard stays open. */
+/** Hides sections or members without the typed words. Done here and not in draw(), so the keyboard stays open. */
 function findSection(text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  view.querySelectorAll('[data-find]').forEach(li => { li.hidden = !words.every(w => /^\d+$/.test(w) ? li.dataset.find.split(' ').includes(w) : li.dataset.find.includes(w)); });
-  view.querySelectorAll('.choices').forEach(ul => { ul.parentElement.hidden = !ul.querySelector('li:not([hidden])'); });
+  const digits = text.replace(/[\s\-()]/g, '').replace(/^(\+27|0027|27(?=\d{9}$))/, '0'), number = /^\d{3,}$/.test(digits); // part of a cellphone number, however it is written
+  view.querySelectorAll('[data-find]').forEach(li => { li.hidden = !(number && li.dataset.phone?.includes(digits)) && !words.every(w => /^\d+$/.test(w) ? li.dataset.find.split(' ').includes(w) : li.dataset.find.includes(w)); });
+  view.querySelectorAll('.choices, .people').forEach(list => { list.parentElement.hidden = !list.querySelector('[data-find]:not([hidden])'); });
   $('#nofind').hidden = !!view.querySelector('[data-find]:not([hidden])');
 }
 setInterval(() => { if (joined && S.view === 'map' && !document.hidden) { draw(); drawMap(); } }, 20000);

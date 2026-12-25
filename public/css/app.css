@@ -161,6 +161,15 @@ q { display: block; font-style: italic; }
 .choices [aria-current] { border-color: var(--brand); box-shadow: inset 0 0 0 1.5px var(--brand); }
 .incident, .member { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 12px; }
 .incident header { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
+.people { border-top: 1px solid var(--line); } .search { margin-top: 24px; }
+.person { margin: 0; border-bottom: 1px solid var(--line); } .person[open] { padding-bottom: 14px; } .person p { margin: 4px 0; }
+.person summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 0; color: inherit; font-weight: 400; list-style: none; }
+.person summary::-webkit-details-marker { display: none; }
+.person summary b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.person summary em { font-style: normal; font-size: .8rem; font-weight: 700; color: var(--brand); }
+.person summary span { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: .9rem; }
+.person summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: 0 4px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-2px, -2px); }
+.person[open] summary::after { transform: rotate(-135deg) translate(-2px, -2px); } .person[open] summary span { visibility: hidden; } .person[open] summary b { white-space: normal; max-width: none; }
 .incident h2 { margin: 0; } .incident p, .member p { margin: 4px 0; }
 .incident time { color: var(--soft); font-size: .9rem; white-space: nowrap; }
 .incident.emergency { border: 2px solid var(--red); }
