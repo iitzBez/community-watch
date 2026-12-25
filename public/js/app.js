@@ -313,7 +313,7 @@ const views = {
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<section><h2>${v} (${l.length})</h2><div class="people">${l.map(row)}</div></section>`; })}
       <p id="nofind" hidden>No member matches. Check the spelling, or try part of the name.</p>
-      ${ui.audit?.length > 0 && html`<h2>Coordinator actions</h2><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul>`}`;
+      ${ui.audit?.length > 0 && html`<details class="person fold" id="audit"><summary><h2>Coordinator actions</h2><span>${ui.audit.length}</span></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
   }
 };
 

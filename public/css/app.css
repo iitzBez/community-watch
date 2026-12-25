@@ -170,6 +170,7 @@ q { display: block; font-style: italic; }
 .person summary span { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: .9rem; }
 .person summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: 0 4px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-2px, -2px); }
 .person[open] summary::after { transform: rotate(-135deg) translate(-2px, -2px); } .person[open] summary span { visibility: hidden; } .person[open] summary b { white-space: normal; max-width: none; }
+.fold { margin-top: 28px; border-top: 1px solid var(--line); } .fold h2 { margin: 0; } .fold li:last-child { border: 0; }
 .incident h2 { margin: 0; } .incident p, .member p { margin: 4px 0; }
 .incident time { color: var(--soft); font-size: .9rem; white-space: nowrap; }
 .incident.emergency { border: 2px solid var(--red); }
