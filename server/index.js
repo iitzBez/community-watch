@@ -11,6 +11,8 @@ const refuse = (error, status) => Response.json({ error }, { status, headers: { 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url), write = !['GET', 'HEAD'].includes(request.method), origin = request.headers.get('Origin');
+    // Passwords and cookies only ever travel encrypted. Browsers already insist on that for .dev addresses.
+    if (url.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(url.hostname)) return refuse('Use https.', 403);
     // Cross-site protection: writes need a header other sites cannot send, and requests carrying an Origin must come from this site.
     if (origin !== null && origin !== url.origin) return refuse('Not allowed.', 403);
     if (write && request.headers.get('X-Watch') !== '1') return refuse('Not allowed.', 403);
