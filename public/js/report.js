@@ -24,7 +24,8 @@ export function openReport() {
       ${Object.entries(TYPES).map(([k, v]) => html`<label><input type="radio" name="type" value="${k}"><span>${v}</span></label>`)}</fieldset>
     <label>What did you see?<textarea name="text" rows="3" maxlength="2000" placeholder="For example: two men looking over walls near the park"></textarea></label>
     <div class="field"><span class="label">Photos</span><div class="photos" id="r-photos"></div>
-      <label class="button quiet">${icon('camera')} Add photo<input type="file" accept="image/*" multiple data-r="photo" class="sr"></label></div>
+      <div class="pick"><label class="button quiet">${icon('camera')} Take photo<input type="file" accept="image/*" capture="environment" data-r="photo" class="sr"></label>
+        <label class="button quiet">${icon('gallery')} Gallery<input type="file" accept="image/*" multiple data-r="photo" class="sr"></label></div></div>
     <div class="field"><span class="label">Where</span><p class="hint" id="r-where"></p><div id="r-map"></div></div>
     <div class="checks"><label><input type="checkbox" name="inProgress"> Happening now</label><label><input type="checkbox" name="weapons"> Weapons seen</label></div>
     <details><summary>People, vehicle and direction</summary>
@@ -55,6 +56,7 @@ export function closeReport() { map?.remove(); map = marker = draft = null; el.h
 // ---------------------------------------------------------------- photos: shrink, then upload straight away
 async function addPhotos(files) {
   const d = draft;
+  if (files.length > 6 - d.photos.length) toast('A report can have up to 6 photos.', 'bad');
   for (const file of [...files].slice(0, 6 - d.photos.length)) {
     const photo = { state: 'busy' }; d.photos.push(photo); drawPhotos();
     try {

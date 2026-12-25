@@ -87,6 +87,7 @@ legend { font-weight: 650; font-size: .95rem; padding: 0; margin-bottom: 6px; }
 #r-map { height: 220px; border-radius: var(--r); border: 1.5px solid var(--line); z-index: 0; }
 .photos { display: flex; gap: 8px; overflow-x: auto; }
 .photos:not(:empty) { margin-bottom: 8px; }
+.pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .photos img { width: 92px; height: 92px; object-fit: cover; border-radius: 10px; display: block; background: var(--fill); }
 .photos figure { margin: 0; width: 92px; font-size: .8rem; text-align: center; color: var(--soft); }
 .photos .busy img { opacity: .5; } .photos .failed { color: var(--red); }

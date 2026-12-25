@@ -72,7 +72,8 @@ const paths = {
   close: '<path d="M5 5l14 14M19 5 5 19"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
   mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
   locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
-  camera: '<path d="M3 7.500h4.500L9 5h6l1.500 2.500H21V19.500H3V7.500Z"/><circle cx="12" cy="13" r="3.700"/>'
+  camera: '<path d="M3 7.500h4.500L9 5h6l1.500 2.500H21V19.500H3V7.500Z"/><circle cx="12" cy="13" r="3.700"/>',
+  gallery: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.700"/><path d="M4 18l5.500-5.500 3.500 3.500 3-3 4.500 4.500"/>'
 };
 export const icon = name => raw(`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`);
 
