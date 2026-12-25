@@ -6,6 +6,7 @@ import { openReport, closeReport, onReportClose, reportStarted, sos, flush } fro
 import { gate, gateBack } from './gate.js';
 import { offerInstall } from './install.js';
 import { Hub } from './hub.js';
+import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
 const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, tab: 'pending', telegram: null, link: null };
@@ -96,7 +97,10 @@ async function loadDuty() {
   const before = S.duty.me;
   [S.duty] = await Promise.all([api('/duty'), loadStats()]);
   following(!!S.duty.me);
-  if (before && !S.duty.me) { ui.log = {}; checkInFirst(); toast('Your patrol has ended. Your location is no longer shared.'); }
+  if (before && !S.duty.me) {
+    if (before.ends - now() < 60) S.bookings = S.bookings.filter(b => b.start + 3600 > before.ends); // the shift is over, also on a phone whose clock is a little behind
+    ui.log = {}; checkInFirst(); toast('Your patrol has ended. Your location is no longer shared.');
+  }
   draw(); drawMap();
 }
 async function loadBookings() {
@@ -116,11 +120,12 @@ function following(on) {
   if (on && !stopFollowing) {
     stopLooking?.();
     stopFollowing = follow(sendFix, m => toast(m, 'bad'));
-    navigator.wakeLock?.request('screen').then(l => wakeLock = l).catch(() => {});
+    keepScreenOn();
   } else if (!on && stopFollowing) {
-    stopFollowing(); stopFollowing = null; showMe(null); wakeLock?.release().catch(() => {}); wakeLock = null;
+    closePocket(); stopFollowing(); stopFollowing = null; showMe(null); wakeLock?.release().catch(() => {}); wakeLock = null;
   }
 }
+const keepScreenOn = () => navigator.wakeLock?.request('screen').then(l => { if (stopFollowing) wakeLock = l; else l.release(); }).catch(() => {});
 let stopLooking; // set while the map shows this member's position outside a patrol
 /** The location button: centres the map on this phone. The dot then keeps moving along for two minutes. Off duty nothing is sent to the server. */
 const locate = button => busy(button, async () => {
@@ -158,10 +163,16 @@ async function sendFix(f) {
   S.duty.coverage = coverage;
   if (changedStreets) { drawMap(); if (S.view === 'map') draw(); }
 }
+let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { stopLooking?.(); return stopTalking(); }
-  if (stopFollowing) navigator.wakeLock?.request('screen').then(l => wakeLock = l).catch(() => {});
-  if (joined) { refreshAll().then(() => checkInFirst()); warmLocation(); }
+  if (document.hidden) { hiddenAt = now(); stopLooking?.(); return stopTalking(); }
+  const away = Math.floor((now() - hiddenAt) / 60);
+  if (stopFollowing) {
+    keepScreenOn();
+    if (hiddenAt && away >= 1 && S.duty.me?.ends > now()) toast(`Your location was not shared for ${away} min, because the app was not on the screen. Use pocket mode instead of locking your phone.`);
+  }
+  if (joined) {
+    hub?.check(); refreshAll().then(() => checkInFirst()); warmLocation(); }
 });
 
 // ================================================================ drawing
@@ -173,14 +184,14 @@ function checkInFirst(starting) {
   history.replaceState(here = { ...here, section: null, choosing: false }, '');
   draw(); drawMap();
 }
-/** Joins back-to-back booked hours into shifts. */
+/** Joins back-to-back booked hours into shifts. One that is over is left out, even before the list is loaded again. */
 function shifts() {
   const out = [];
   for (const b of S.bookings) {
     const s = out.at(-1);
     if (s && s.section === b.section && s.end === b.start) { s.end += 3600; s.ids.push(b.id); } else out.push({ section: b.section, start: b.start, end: b.start + 3600, ids: [b.id] });
   }
-  return out;
+  return out.filter(s => s.end > now());
 }
 const tag = id => html`<b class="num" style="background:${colour(id)}">${section(id).number}</b>`;
 /** The streets of a section on one line, for recognising it. */
@@ -387,8 +398,9 @@ function patrolCard() {
   const partners = S.duty.people.filter(p => p.section === d.section && p.user !== S.me.id);
   return html`<section class="card onduty"><h1>On patrol until ${time(d.ends)}</h1><p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? `With ${partners.map(p => p.name).join(', ')}.` : 'You are alone in this section.'}</p>
     <details><summary>Streets</summary><ul class="streets">${streets.map(s => { const c = S.duty.coverage?.[s.id] ?? 0; return html`<li><span>${streetName(s)}</span><meter min="0" max="100" value="${c}" aria-label="${streetName(s)}"></meter><span>${c >= 60 ? 'Walked' : `${c}%`}</span></li>`; })}</ul></details>
-    <p class="small">Keep this screen open. Phones stop sharing your location when the screen is off.</p>
-    <div class="row"><button class="dark" data-go="radio">${icon('radio')} Radio</button><button class="outline" data-act="end">End patrol</button></div></section>`;
+    <p class="small">Do not lock your phone: that stops your location. Use pocket mode to put it away.</p>
+    <button class="dark big" data-act="pocket">${icon('lock')} Pocket mode</button>
+    <div class="row"><button class="outline" data-go="radio">${icon('radio')} Radio</button><button class="outline" data-act="end">End patrol</button></div></section>`;
 }
 const pttClass = () => radio.talking ? 'on' : radio.wanted ? 'wait' : radio.speaker && radio.speaker.channel === radio.channel ? 'heard' : '';
 const pttText = () => radio.talking ? 'Talk now' : radio.wanted ? 'Wait' : 'Hold to talk';
@@ -418,6 +430,7 @@ onReportClose(() => { leaving = true; history.back(); });
 addEventListener('popstate', async e => {
   if (!joined) return gateBack(e.state?.gate);
   const p = { view: 'map', section: null, ...e.state }, stay = () => history.pushState(here, '');
+  if (pocketOpen()) return stay();
   if ($('#install').open) { stay(); return $('#install').close(); }
   if ($('#dialog').open) { stay(); return $('#dialog').close(''); }
   if (quitting) return stopQuitting();
@@ -506,6 +519,7 @@ const actions = {
     catch (e) { drawn = ''; draw(); throw e; }
     S.section = null; S.view = 'map'; visited(); await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section and the coordinators can now see where you are.');
   },
+  pocket: () => { unlock(); if (!wakeLock || wakeLock.released) keepScreenOn(); openPocket(() => !!wakeLock && !wakeLock.released); },
   end: async () => {
     const r = await ask({ title: 'End your patrol?', text: 'Your location stops being shared straight away.', ok: 'End patrol', cancel: 'Keep going', fields: [{ name: 'note', label: 'Note for the next patrol (optional)', type: 'textarea' }] });
     if (r) { await api('/duty/end', { text: r.note }); await loadDuty(); }

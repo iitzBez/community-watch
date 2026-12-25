@@ -295,6 +295,9 @@ const routes = [
     const photoOwner = w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', b.token)?.user_id;
     if (photoOwner && photoOwner !== u.id) throw notFound();
     if (w.one('SELECT COUNT(*) n FROM incidents WHERE user_id=? AND created>? AND token<>?', u.id, now() - DAY, b.token).n >= MAX_REPORTS) throw new Fail('You have sent too many reports today.', 409);
+    // Photos the member took out again while the phone had no signal.
+    if (Array.isArray(b.dropped) && !w.one('SELECT 1 FROM incidents WHERE token=?', b.token))
+      for (const id of b.dropped.slice(0, 50)) if (TOKEN.test(id) && w.one('SELECT 1 FROM photos WHERE id=? AND token=? AND user_id=?', id, b.token, u.id)) w.deletePhoto(id);
     const at = validFix({ ...b, accuracy: b.accuracy ?? 0 }) ? b : {};
     const added = w.one(`INSERT INTO incidents(token,area,section_id,user_id,type,text,people,vehicle,direction,street,in_progress,weapons,lat,lon,accuracy,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(token) DO NOTHING RETURNING id`, b.token, u.area, at.lat === undefined ? null : area(u).nearestSection(at.lat, at.lon, 150), u.id, b.type, clip(b.text, 2000) ?? '',
@@ -322,9 +325,11 @@ const routes = [
     if (w.sql.databaseSize > MAX_DATABASE) throw new Fail('Photo storage is full. Tell your coordinator.', 409);
     const report = w.one('SELECT user_id FROM incidents WHERE token=?', p.token), owner = report ?? w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', p.token);
     if (owner && owner.user_id !== u.id) throw notFound();
+    // The phone chooses the id, so sending a photo again after a lost answer does not add it twice.
+    const id = new URL(request.url).searchParams.get('id') ?? randomHex(16), same = TOKEN.test(id) ? w.one('SELECT token, user_id FROM photos WHERE id=?', id) : {};
+    if (same) { if (same.token === p.token && same.user_id === u.id) return { id }; throw notFound(); }
     if (w.one('SELECT COUNT(*) n FROM photos WHERE token=?', p.token).n >= 6) throw new Fail('You can add up to 6 photos.');
     if (w.one('SELECT COUNT(*) n FROM photos WHERE user_id=? AND created>?', u.id, now() - DAY).n >= MAX_PHOTOS) throw new Fail('You have added too many photos today.', 409);
-    const id = randomHex(16);
     w.ctx.storage.transactionSync(() => {
       w.all('INSERT INTO photo_data(id,data) VALUES(?,?)', id, data);
       w.all('INSERT INTO photos(id,token,user_id,type,created) VALUES(?,?,?,?,?)', id, p.token, u.id, type, now());
@@ -332,6 +337,12 @@ const routes = [
     if (w.one('SELECT 1 FROM incidents WHERE token=?', p.token)) { w.sendArea(u.area, 'incident', p.token, false, u.id); telegram.enqueue(w, u.area, p.token, 'photo', { ref: id }); } else w.schedule();
     return { id };
   }, 'user'],
+  // Only while the report is still being written. Once it is sent, its photos stay as evidence.
+  ['DELETE', '/api/incidents/:token/photos/:id', ACTIVE, ({ w, u, p }) => {
+    if (w.one('SELECT 1 FROM incidents WHERE token=?', p.token) || !w.one('SELECT 1 FROM photos WHERE id=? AND token=? AND user_id=?', p.id, p.token, u.id)) throw notFound();
+    w.deletePhoto(p.id); w.schedule();
+    return {};
+  }],
   ['POST', '/api/incidents/:token/close', ACTIVE, ({ w, u, p, b }) => {
     if (!w.one('UPDATE incidents SET closed=?, outcome=? WHERE token=? AND area=? AND closed IS NULL AND (user_id=? OR ?) RETURNING id', now(), clip(b.outcome, 500), p.token, u.area, u.id, u.coordinator)) throw notFound();
     w.sendArea(u.area, 'incident', p.token, false, u.id);

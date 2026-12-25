@@ -91,6 +91,9 @@ legend { font-weight: 650; font-size: .95rem; padding: 0; margin-bottom: 6px; }
 .pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .photos img { width: 92px; height: 92px; object-fit: cover; border-radius: 10px; display: block; background: var(--fill); }
 .photos figure { margin: 0; width: 92px; font-size: .8rem; text-align: center; color: var(--soft); }
+.photos figure { position: relative; } .photos figure > div { width: 92px; height: 92px; border-radius: 10px; background: var(--fill); }
+.photos button { position: absolute; top: 0; right: 0; width: 44px; height: 44px; padding: 5px; align-items: flex-start; justify-content: flex-end; color: #fff; }
+.photos button svg { width: 26px; height: 26px; padding: 6px; border-radius: 50%; background: #000c; stroke-width: 3.5; }
 .photos .busy img { opacity: .5; } .photos .failed { color: var(--red); }
 .sticky { position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 30%); }
 .done h1 { font-size: 1.8rem; }
@@ -196,6 +199,13 @@ q { display: block; font-style: italic; }
 #call { position: fixed; inset: 0; z-index: 2500; display: grid; place-items: center; background: #15121ff2; color: #fff; text-align: center; }
 #call h2 { font-size: 2rem; margin: 0; } #call p { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 #call .row { justify-content: center; margin-top: 40px; } #call .primary { background: var(--lime); color: var(--on-lime); }
+
+/* ---- pocket mode: black, because black costs the least battery */
+#pocket { position: fixed; inset: 0; z-index: 2400; display: grid; place-items: center; background: #000; color: #8f8f8f; text-align: center; padding: 60px 32px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#pocket > div { max-width: 300px; } #pocket .clock { font-size: 3.4rem; font-weight: 300; line-height: 1; margin: 0 0 12px; font-variant-numeric: tabular-nums; } #pocket .warning { color: #d98a3a; }
+#pocket button { width: 132px; height: 132px; margin: 28px 0; border-radius: 50%; border: 2px solid #4a4a4a; touch-action: none; position: relative; overflow: hidden; }
+#pocket button::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #4b2e91; transform: scale(0); } #pocket button.holding::before { transform: scale(1); transition: transform 1.2s linear; }
+#pocket button span { position: relative; pointer-events: none; } #pocket button.holding { color: #fff; }
 
 /* ---- messages */
 #alerts { position: fixed; z-index: 3000; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }

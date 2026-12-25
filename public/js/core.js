@@ -20,7 +20,7 @@ export async function api(path, body, options = {}) {
   let res;
   try {
     res = await fetch('/api' + path, {
-      method: options.method ?? (body === undefined ? 'GET' : 'POST'), keepalive: options.keepalive,
+      method: options.method ?? (body === undefined ? 'GET' : 'POST'), keepalive: options.keepalive, signal: options.signal,
       headers: { 'X-Watch': '1', ...(body !== undefined && !(body instanceof Blob) && { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body)
     });
@@ -74,6 +74,7 @@ const paths = {
   close: '<path d="M5 5l14 14M19 5 5 19"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
   mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
   locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
+  lock: '<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',
   camera: '<path d="M3 7.500h4.500L9 5h6l1.500 2.500H21V19.500H3V7.500Z"/><circle cx="12" cy="13" r="3.700"/>',
   gallery: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.700"/><path d="M4 18l5.500-5.500 3.500 3.500 3-3 4.500 4.500"/>'
 };
@@ -103,7 +104,7 @@ export function toast(text, kind = '') {
 }
 // A tap anywhere else also puts banners away. An alarm stays at least 2 seconds, so that a tap that was already on its way does not hide it.
 document.addEventListener('pointerdown', e => {
-  if (e.target.closest?.('.toast')) return;
+  if (e.target.closest?.('.toast, #pocket')) return; // a pocket brushing against the screen must not hide an alarm
   document.querySelectorAll('.toast').forEach(t => { if (!t.classList.contains('alarm') || Date.now() - t.shown > 2000) t.remove(); });
 }, true);
 

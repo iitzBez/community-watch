@@ -13,6 +13,12 @@ export class Hub {
   }
   stop() { this.running = false; removeEventListener('online', this.wake); clearTimeout(this.retry); this.lost(); }
 
+  /** Call when the app is back on the screen: a connection that went quiet in the meantime is replaced straight away. */
+  check() {
+    if (!this.running) return;
+    if (this.state === 'Connected') { if (Date.now() - this.heard > 15000) this.lost(); } else if (this.state === 'Disconnected') this.open();
+  }
+
   open() {
     clearTimeout(this.retry);
     this.socket?.close();

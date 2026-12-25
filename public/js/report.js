@@ -16,7 +16,7 @@ const streetNames = () => [...new Set(S.area.streets.map(s => s.name))].sort();
 const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 export function openReport() {
-  draft = { token: newToken(), photos: [], fix: lastFix(), moved: false };
+  draft = { token: newToken(), photos: [], dropped: [], fix: lastFix(), moved: false };
   el.hidden = false; document.body.classList.add('locked');
   el.innerHTML = html`<form class="page" novalidate>
     <header><h1>Report an incident</h1><button type="button" class="iconbtn" data-r="close" aria-label="Close">${icon('close')}</button></header>
@@ -70,35 +70,46 @@ async function addPhotos(files) {
   const d = draft;
   if (files.length > 6 - d.photos.length) toast('A report can have up to 6 photos.', 'bad');
   for (const file of [...files].slice(0, 6 - d.photos.length)) {
-    const photo = { state: 'busy' }; d.photos.push(photo); drawPhotos();
+    const photo = { id: newToken(), state: 'busy', stop: new AbortController() }; d.photos.push(photo); drawPhotos();
     try {
       const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       photo.blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8)); // re-encoding also removes hidden camera data
       if (photo.blob.size > 1.8e6) photo.blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .5));
+      if (photo.gone) continue;
       photo.url = URL.createObjectURL(photo.blob);
       drawPhotos();
       upload(d, photo);
-    } catch { d.photos.splice(d.photos.indexOf(photo), 1); drawPhotos(); toast('That photo could not be read.', 'bad'); }
+    } catch { if (photo.gone) continue; d.photos.splice(d.photos.indexOf(photo), 1); drawPhotos(); toast('That photo could not be read.', 'bad'); }
   }
 }
+/** The X on a photo. The report also names the photos that were taken out, in case the server could not be told now. */
+function removePhoto(id) {
+  const d = draft, i = d.photos.findIndex(p => p.id === id), photo = d.photos[i];
+  if (!photo) return;
+  photo.gone = true; photo.stop.abort(); d.photos.splice(i, 1); d.dropped.push(id);
+  if (photo.url) URL.revokeObjectURL(photo.url);
+  drawPhotos();
+  api(`/incidents/${d.token}/photos/${id}`, undefined, { method: 'DELETE' }).catch(() => {});
+}
 async function upload(d, photo, tries = 0) {
+  if (photo.gone) return;
   photo.state = 'busy';
-  try { await api(`/incidents/${d.token}/photos`, photo.blob); photo.state = 'done'; }
-  catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) { photo.state = 'failed'; toast(e.message, 'bad'); } else if (tries < 20) setTimeout(() => upload(d, photo, tries + 1), 4000); else photo.state = 'failed'; }
+  try { await api(`/incidents/${d.token}/photos?id=${photo.id}`, photo.blob, { signal: photo.stop.signal }); photo.state = 'done'; }
+  catch (e) { if (photo.gone) return; if (e.status >= 400 && e.status < 500 && e.status !== 429) { photo.state = 'failed'; toast(e.message, 'bad'); } else if (tries < 20) setTimeout(() => upload(d, photo, tries + 1), 4000); else photo.state = 'failed'; }
   drawPhotos();
 }
 function drawPhotos() {
   const box = $('#r-photos'); if (!box || !draft) return;
-  box.innerHTML = draft.photos.map(p => html`<figure class="${p.state}">${p.url && html`<img src="${p.url}" alt="">`}<figcaption>${{ busy: 'Uploading', done: 'Ready', failed: 'Failed' }[p.state]}</figcaption></figure>`).join('');
+  box.innerHTML = draft.photos.map((p, i) => html`<figure class="${p.state}">${p.url ? html`<img src="${p.url}" alt="">` : html`<div></div>`}<button type="button" data-r="unphoto" data-id="${p.id}" aria-label="Remove photo ${i + 1}">${icon('close')}</button><figcaption>${{ busy: 'Uploading', done: 'Ready', failed: 'Failed' }[p.state]}</figcaption></figure>`).join('');
 }
 
 // ---------------------------------------------------------------- SOS: one tap, no form
 /** Sends an alert with the current location after 5 s, which leave time to cancel a wrong tap and to find the position. */
 export async function sos() {
   if (draft?.skip) return draft.skip(); // tapped again during the countdown
-  if (!$('form', el)) draft = { token: newToken(), photos: [], moved: false }; // always a new alert, unless a report is being written
+  if (!$('form', el)) draft = { token: newToken(), photos: [], dropped: [], moved: false }; // always a new alert, unless a report is being written
   el.hidden = false; document.body.classList.add('locked');
   const mine = draft, street = $('[name=street]', el)?.value.trim() ?? '';
   map?.remove(); map = marker = null;
@@ -122,7 +133,7 @@ export async function sos() {
 // ---------------------------------------------------------------- sending
 /** Keeps the report on the phone until the server has it. "at" and "age" let the group see how old a late report or position is. */
 function queue(r) {
-  r.by = S.me.id; r.at = now(); r.placed = draft.moved; r.age = draft.fix && !draft.moved ? Math.max(0, now() - draft.fix.at) : 0;
+  r.dropped = draft.dropped; r.by = S.me.id; r.at = now(); r.placed = draft.moved; r.age = draft.fix && !draft.moved ? Math.max(0, now() - draft.fix.at) : 0;
   store.set('outbox', [...(store.get('outbox') ?? []), r]);
   flush();
 }
@@ -182,7 +193,8 @@ el.addEventListener('submit', e => {
 });
 el.addEventListener('change', e => { if (e.target.dataset.r === 'photo') { addPhotos(e.target.files); e.target.value = ''; } });
 el.addEventListener('click', e => {
-  const b = e.target.closest('[data-r]')?.dataset.r;
+  const button = e.target.closest('[data-r]'), b = button?.dataset.r;
+  if (b === 'unphoto') removePhoto(button.dataset.id);
   if (b === 'close') onClose();
   if (b === 'emergency') sos();
   if (b === 'now') draft.skip?.();
