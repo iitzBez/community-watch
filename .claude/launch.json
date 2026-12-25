@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "community-watch",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "C:\\Projects\\CommunityWatch\\tools\\LocalTest", "--", "C:\\Projects\\CommunityWatch"],
+      "port": 5180
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+// The big map: boundary, sections, patrollers and open incidents.
+import { S, $, html, section, streetsOf, now, ago } from './core.js';
+
+const L = window.L;
+let map, onPick, streets = [], badges = {}, people = {}, pins = [], me, colours = {};
+// Neighbouring sections never share a colour.
+const palette = ['#6b4bb8', '#0f7f86', '#b0561c', '#2f62b5', '#a03a77', '#4f7a22'];
+
+export const tiles = m => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+}).addTo(m);
+
+const centres = {};
+function assignColours() {
+  for (const s of S.area.sections) {
+    const pts = streetsOf(s.id).flatMap(x => x.lines.flat());
+    centres[s.id] = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+  }
+  const gap = (a, b) => Math.hypot((centres[a][0] - centres[b][0]) * 110574, (centres[a][1] - centres[b][1]) * 100200);
+  for (const s of S.area.sections) {
+    const nearby = S.area.sections.filter(o => colours[o.id] != null).sort((a, b) => gap(s.id, a.id) - gap(s.id, b.id)).slice(0, 5).map(o => colours[o.id]);
+    colours[s.id] = palette.find(c => !nearby.includes(c)) ?? palette[s.number % palette.length];
+  }
+}
+export const colour = id => colours[id];
+
+export function initMap(pick) {
+  onPick = pick;
+  if (map) return;
+  assignColours();
+  map = L.map('map', { zoomControl: false, attributionControl: false, renderer: L.canvas({ tolerance: 8 }) });
+  L.control.attribution({ position: 'topright', prefix: false }).addTo(map); // the card covers the bottom of the map
+  L.control.zoom({ position: 'topright' }).addTo(map);
+  tiles(map);
+  const outline = S.area.boundary.map(r => L.polygon(r, { color: '#6b4bb8', weight: 2, dashArray: '2 7', fill: false, interactive: false }).addTo(map));
+  for (const s of S.area.streets) {
+    const line = L.polyline(s.lines, { color: colours[s.section], weight: 4, opacity: .75, interactive: false }).addTo(map);
+    streets.push({ s, line });
+  }
+  for (const s of S.area.sections)
+    badges[s.id] = L.marker(centres[s.id], { icon: L.divIcon({ className: 'badge', iconSize: [28, 28] }), title: s.name, keyboard: true })
+      .addTo(map).on('click', () => onPick(s.id));
+  map.on('click', e => {
+    let best = null, min = 45;
+    for (const { s, line } of streets) for (const l of line.getLatLngs()) for (let i = 1; i < l.length; i++) {
+      const d = L.LineUtil.pointToSegmentDistance(e.layerPoint, map.latLngToLayerPoint(l[i - 1]), map.latLngToLayerPoint(l[i]));
+      if (d < min) { min = d; best = s.section; }
+    }
+    onPick(best);
+  });
+  map.fitBounds(L.featureGroup(outline).getBounds(), { padding: [10, 10] });
+  drawMap();
+}
+
+/** Redraws everything that depends on state. */
+export function drawMap() {
+  if (!map) return;
+  const chosen = S.section ?? S.duty.me?.section;
+  for (const { s, line } of streets) {
+    const on = s.section === chosen, mine = S.stats[s.section]?.mine;
+    const walked = on && S.duty.me?.section === s.section && (S.duty.coverage?.[s.id] ?? 0) >= 60;
+    line.setStyle({ color: colours[s.section], weight: on ? 7 : mine ? 5 : 4, opacity: walked ? .3 : on ? 1 : chosen ? .35 : .75 });
+  }
+  for (const s of S.area.sections) {
+    const el = badges[s.id].getElement(), st = S.stats[s.id];
+    el.innerHTML = `<b style="background:${colours[s.id]}">${s.number}</b>`;
+    el.classList.toggle('duty', !!st?.onDuty);
+    el.classList.toggle('dim', !!chosen && s.id !== chosen);
+  }
+  const seen = new Set();
+  for (const p of S.duty.positions) {
+    if (p.user === S.me.id) continue;
+    seen.add(p.user);
+    const at = [p.position.lat, p.position.lon];
+    people[p.user] ??= L.marker(at, { icon: L.divIcon({ className: 'walker', iconSize: [18, 18] }), zIndexOffset: 500 }).addTo(map).bindTooltip('', { permanent: true, direction: 'top', offset: [0, -8] });
+    const old = now() - p.position.at > 120;
+    people[p.user].setLatLng(at).setTooltipContent(html`${p.name}${old ? `, ${ago(p.position.at)}` : ''}`.toString());
+    people[p.user].getElement().classList.toggle('old', old);
+  }
+  for (const id in people) if (!seen.has(id)) { people[id].remove(); delete people[id]; }
+  pins.forEach(p => p.remove());
+  pins = S.incidents.filter(i => !i.closed && i.lat != null).map(i => L.marker([i.lat, i.lon], { icon: L.divIcon({ className: 'pin', iconSize: [26, 26], html: '!' }), zIndexOffset: 800 })
+    .addTo(map).bindPopup(html`<b>${i.typeName}</b><br>${ago(i.created)}${i.text && html`<br>${i.text.slice(0, 140)}`}`.toString()));
+}
+
+export function showMe(fix) {
+  if (!map) return;
+  if (!fix) { me?.remove(); me = null; return; }
+  me ??= L.marker([fix.lat, fix.lon], { icon: L.divIcon({ className: 'walker me', iconSize: [20, 20] }), zIndexOffset: 900 }).addTo(map);
+  me.setLatLng([fix.lat, fix.lon]);
+}
+
+// On a phone the card covers the lower part of the map, on a wide screen the panel covers the left.
+const padding = () => innerWidth >= 900 ? { paddingTopLeft: [30, 30], paddingBottomRight: [30, 30] } : { paddingTopLeft: [20, 50], paddingBottomRight: [20, Math.min($('#view').offsetHeight, innerHeight * .6) + 20] };
+export function zoomTo(id) {
+  if (!map || !section(id)) return;
+  map.fitBounds(L.latLngBounds(streetsOf(id).flatMap(s => s.lines.flat())), { ...padding(), maxZoom: 17 });
+}
+export const flyTo = (lat, lon) => map?.setView([lat, lon], 17);
+export const refreshSize = () => map?.invalidateSize();

@@ -1,0 +1,152 @@
+// Incident reports. WhatsApp must open immediately, so the report and photos upload in the background.
+import { S, $, html, icon, api, store, toast, section, now, time } from './core.js';
+import { getFix, lastFix } from './geo.js';
+import { tiles } from './map.js';
+
+// Keep in step with Types in Incidents.cs
+export const TYPES = {
+  person: 'Suspicious person', vehicle: 'Suspicious vehicle', breakin: 'Break-in', robbery: 'Robbery or hijacking', theft: 'Theft',
+  alarm: 'Alarm going off', fire: 'Fire', medical: 'Medical', infrastructure: 'Light, gate or fence', other: 'Other'
+};
+const el = $('#report');
+let draft, map, marker;
+const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+
+export function openReport() {
+  draft = { token: newToken(), photos: [], fix: lastFix(), moved: false };
+  const sec = S.config.security;
+  el.hidden = false; document.body.classList.add('locked');
+  el.innerHTML = html`<form class="page" novalidate>
+    <header><h1>Report an incident</h1><button type="button" class="iconbtn" data-r="close" aria-label="Close">${icon('close')}</button></header>
+    <button type="button" class="sos" data-r="emergency"><b>Emergency</b><span>Sends your location to ${sec.name} now</span></button>
+    <p class="hint">Life in danger? Call <a href="tel:10111">10111</a> (police) or <a href="tel:112">112</a> from a cellphone. Keep your distance.</p>
+    <fieldset class="types"><legend>What is happening?</legend>
+      ${Object.entries(TYPES).map(([k, v]) => html`<label><input type="radio" name="type" value="${k}"><span>${v}</span></label>`)}</fieldset>
+    <label>What did you see?<textarea name="text" rows="3" maxlength="2000" placeholder="For example: two men looking over walls near the park"></textarea></label>
+    <div class="field"><span class="label">Photos</span><div class="photos" id="r-photos"></div>
+      <label class="button quiet">${icon('camera')} Add photo<input type="file" accept="image/*" multiple data-r="photo" class="sr"></label></div>
+    <div class="field"><span class="label">Where</span><p class="hint" id="r-where"></p><div id="r-map"></div></div>
+    <div class="checks"><label><input type="checkbox" name="inProgress"> Happening now</label><label><input type="checkbox" name="weapons"> Weapons seen</label></div>
+    <details><summary>People, vehicle and direction</summary>
+      <label>People<input name="people" maxlength="500" placeholder="How many, clothing, height"></label>
+      <label>Vehicle<input name="vehicle" maxlength="300" placeholder="Make, colour, number plate"></label>
+      <label>Which way did they go?<input name="direction" maxlength="300" placeholder="For example: towards Skilpad Road"></label></details>
+    <div class="sticky"><button class="danger big">Send on WhatsApp</button></div></form>`;
+  map = L.map('r-map', { attributionControl: true, zoomControl: true, scrollWheelZoom: false });
+  map.attributionControl.setPrefix(false); tiles(map);
+  const c = draft.fix ? [draft.fix.lat, draft.fix.lon] : S.area.boundary[0].reduce((a, p) => [a[0] + p[0] / S.area.boundary[0].length, a[1] + p[1] / S.area.boundary[0].length], [0, 0]);
+  map.setView(c, draft.fix ? 17 : 13);
+  marker = L.marker(c, { draggable: true, autoPan: true, icon: L.divIcon({ className: 'pin', iconSize: [30, 30], html: '!' }) });
+  if (draft.fix) marker.addTo(map);
+  const place = ll => { draft.moved = true; draft.fix = { lat: ll.lat, lon: ll.lng, accuracy: 0, at: now() }; marker.setLatLng(ll).addTo(map); where(); };
+  marker.on('dragend', () => place(marker.getLatLng()));
+  map.on('click', e => place(e.latlng));
+  where('Finding your location');
+  const mine = draft;
+  const use = f => { if (draft !== mine || mine.moved) return; mine.fix = f; marker.setLatLng([f.lat, f.lon]).addTo(map); map.setView([f.lat, f.lon], 17); where(); };
+  getFix(use).then(use).catch(e => { if (draft === mine && !mine.fix) where(`${e.message} You can also tap the map to place the pin.`); });
+}
+function where(text) {
+  const f = draft.fix, p = $('#r-where');
+  if (p) p.textContent = f ? draft.moved ? 'Pin placed by you. Tap the map or drag the pin to change it.' : `Your position, accurate to ${f.accuracy} m. Tap the map or drag the pin to move it.` : text;
+}
+export function closeReport() { map?.remove(); map = marker = draft = null; el.hidden = true; el.innerHTML = ''; document.body.classList.remove('locked'); }
+
+// ---------------------------------------------------------------- photos: shrink, then upload straight away
+async function addPhotos(files) {
+  const d = draft;
+  for (const file of [...files].slice(0, 6 - d.photos.length)) {
+    const photo = { state: 'busy' }; d.photos.push(photo); drawPhotos();
+    try {
+      const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      photo.blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8)); // re-encoding also removes hidden camera data
+      if (photo.blob.size > 1.8e6) photo.blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .5));
+      photo.url = URL.createObjectURL(photo.blob);
+      drawPhotos();
+      upload(d, photo);
+    } catch { d.photos.splice(d.photos.indexOf(photo), 1); drawPhotos(); toast('That photo could not be read.', 'bad'); }
+  }
+}
+async function upload(d, photo, tries = 0) {
+  photo.state = 'busy';
+  try { await api(`/incidents/${d.token}/photos`, photo.blob); photo.state = 'done'; }
+  catch (e) { if (e.status >= 400 && e.status < 500 && e.status !== 429) { photo.state = 'failed'; toast(e.message, 'bad'); } else if (tries < 20) setTimeout(() => upload(d, photo, tries + 1), 4000); else photo.state = 'failed'; }
+  drawPhotos();
+}
+function drawPhotos() {
+  const box = $('#r-photos'); if (!box || !draft) return;
+  box.innerHTML = draft.photos.map(p => html`<figure class="${p.state}">${p.url && html`<img src="${p.url}" alt="">`}<figcaption>${{ busy: 'Uploading', done: 'Ready', failed: 'Failed' }[p.state]}</figcaption></figure>`).join('');
+}
+
+// ---------------------------------------------------------------- sending
+function message(r) {
+  const f = r.lat != null && `${r.lat.toFixed(6)},${r.lon.toFixed(6)}`, on = S.duty.me && section(S.duty.me.section);
+  return [
+    S.config.security.isTest && '(TEST MESSAGE)',
+    `*${r.type === 'emergency' ? 'EMERGENCY: help needed now' : TYPES[r.type]}*${r.inProgress ? ' - happening now' : ''}`,
+    `${S.area.name}, ${S.area.city} community watch, ${time(now())}`, r.weapons && '*Weapons seen*', r.text && `\n${r.text}`,
+    r.people && `People: ${r.people}`, r.vehicle && `Vehicle: ${r.vehicle}`, r.direction && `Heading: ${r.direction}`,
+    f ? `\nLocation: https://maps.google.com/?q=${f}` : '\nLocation: not available',
+    `Report${r.photos ? ' and photos' : ''}: ${location.origin}/i/${r.token}`,
+    `\nFrom: ${S.me.first} ${S.me.last}${on ? `, on patrol in ${on.name}` : ''}`
+  ].filter(Boolean).join('\n');
+}
+const whatsapp = text => `https://wa.me/${S.config.security.phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
+
+function send(r) {
+  const url = whatsapp(message(r)), photos = draft.photos;
+  // Must happen inside the tap, before any waiting, or phones block it.
+  if (!window.open(url, '_blank')) location.href = url;
+  delete r.photos;
+  store.set('outbox', [...(store.get('outbox') ?? []), r]);
+  flush();
+  map?.remove(); map = null;
+  const files = photos.filter(p => p.blob).map((p, i) => new File([p.blob], `incident-${i + 1}.jpg`, { type: 'image/jpeg' }));
+  el.innerHTML = html`<div class="page done"><header><h1>Press send in WhatsApp</h1></header>
+    <p>Your report to ${S.config.security.name} is typed out and waiting in WhatsApp. It only goes once you press send there.</p>
+    <p id="r-status" class="hint"></p>
+    <a class="button primary big" href="${url}" target="_blank" rel="noopener">Open WhatsApp again</a>
+    ${files.length > 0 && navigator.canShare?.({ files }) && html`<button class="quiet big" data-r="share">Send the photos in WhatsApp too</button>`}
+    <a class="button quiet big" href="tel:${S.config.security.phone}">${icon('phone')} Call ${S.config.security.name}</a>
+    <button class="quiet big" data-r="close">Done</button></div>`;
+  draft.files = files;
+  status();
+}
+function status() {
+  const p = $('#r-status'); if (!p) return;
+  p.textContent = store.get('outbox')?.length ? 'Saving to the watch. This continues by itself when you have signal.' : 'Saved. All watch members have been alerted.';
+}
+
+let flushing = false;
+/** Sends saved reports. Runs again on reconnect, so nothing is lost without signal. */
+export async function flush() {
+  if (flushing) return;
+  flushing = true;
+  try {
+    for (let r; (r = store.get('outbox')?.[0]);) {
+      try { await api('/incidents', r, { keepalive: true }); }
+      catch (e) { if (!e.status || e.status >= 500 || e.status === 429 || e.status === 401) break; toast(`A report was not saved: ${e.message}`, 'bad'); }
+      store.set('outbox', store.get('outbox').filter(x => x.token !== r.token));
+    }
+  } finally { flushing = false; status(); }
+}
+addEventListener('online', flush);
+setInterval(() => { if (store.get('outbox')?.length) flush(); }, 10000);
+
+const located = () => draft.fix ? { lat: draft.fix.lat, lon: draft.fix.lon, accuracy: draft.fix.accuracy } : {};
+el.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  if (!f.get('type')) { $('.types', el).scrollIntoView({ block: 'center' }); return toast('Choose what is happening first.', 'bad'); }
+  send({ token: draft.token, type: f.get('type'), text: f.get('text').trim(), people: f.get('people').trim(), vehicle: f.get('vehicle').trim(), direction: f.get('direction').trim(),
+    inProgress: f.has('inProgress'), weapons: f.has('weapons'), photos: draft.photos.length, ...located() });
+});
+el.addEventListener('change', e => { if (e.target.dataset.r === 'photo') { addPhotos(e.target.files); e.target.value = ''; } });
+el.addEventListener('click', e => {
+  const b = e.target.closest('[data-r]')?.dataset.r;
+  if (b === 'close') closeReport();
+  if (b === 'emergency') send({ token: draft.token, type: 'emergency', text: '', inProgress: true, weapons: false, photos: draft.photos.length, ...located() });
+  if (b === 'share') navigator.share({ files: draft.files }).catch(() => {});
+});

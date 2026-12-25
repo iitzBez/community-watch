@@ -1,0 +1,77 @@
+// Everything before membership is active: sign in, sign up, GPS check, waiting for approval.
+import { S, $, html, icon, api, ask, busy, store } from './core.js';
+import { getFix } from './geo.js';
+
+const root = $('#gate');
+let mode = 'signin', done, poll;
+
+export function gate(onChange) {
+  done = onChange;
+  clearInterval(poll);
+  const m = S.me;
+  root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.status === 'unverified' ? verify() : waiting()}</div>`;
+  if (m && m.status !== 'unverified') poll = setInterval(async () => { const me = await api('/me').catch(() => null); if (me && me.status !== S.me.status) { clearInterval(poll); done(me); } }, 15000);
+}
+const redraw = () => { gate(done); scrollTo(0, 0); };
+const brand = () => html`<div class="brand"><img src="/icons/icon-192.png" alt="" width="56" height="56"><div><b>Community Watch</b><span>${S.area.name}, ${S.area.city}</span></div></div>`;
+
+const signIn = () => html`${brand()}<h1>Sign in</h1><form data-form="login">
+  <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" required></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary big">Sign in</button></form>
+  <button class="quiet big" data-gate="signup">Join the watch</button><p class="hint">Forgot your password? Ask your coordinator to reset it.</p>`;
+
+const signUp = () => html`${brand()}<h1>Join the watch</h1><p>For people who live in the area. After this you do a quick location check at home.</p><form data-form="signup">
+  ${S.config.areas.length > 1 && html`<label>Area<select name="area" data-gate-area>${S.config.areas.map(a => html`<option value="${a.id}" ${a.id === S.area.id ? 'selected' : ''}>${a.name}, ${a.city}</option>`)}</select></label>`}
+  <div class="two"><label>Name<input name="first" autocomplete="given-name" maxlength="60" required></label><label>Surname<input name="last" autocomplete="family-name" maxlength="60" required></label></div>
+  <div class="two narrow"><label>House no.<input name="house" autocomplete="off" maxlength="40" required></label><label>Street<input name="street" list="streets" autocomplete="off" maxlength="80" required></label></div>
+  <datalist id="streets">${[...new Set(S.area.streets.map(s => s.name))].sort().map(n => html`<option value="${n}"></option>`)}</datalist>
+  <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" placeholder="082 123 4567" required></label>
+  <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required><small>At least 8 characters</small></label>
+  <details><summary>Code of conduct and privacy</summary><ul><li>Watch and report. Never confront, chase or detain anyone, and leave action to the police and the security company.</li><li>Describe what people do, not who they are. Do not use the app to target anyone for their race, nationality or appearance.</li>
+    <li>Coordinators see your name, address and number. Other members see your first name and the first letter of your surname.</li><li>Your live location is shared only while you are checked in, only with members of that section. It is not stored.</li><li>Your account details, shifts and reports are kept by our hosting company, Cloudflare, on servers outside South Africa.</li>
+    <li>Reports, photos and their location are shared with watch members and ${S.config.security.name}.</li><li>You can delete your account and data at any time under Profile.</li></ul></details>
+  <label class="check"><input type="checkbox" name="consent" required> I accept the code of conduct and how my data is used</label>
+  <button class="primary big">Create account</button></form><button class="quiet big" data-gate="signin">I already have an account</button>`;
+
+const verify = () => html`${brand()}<h1>Confirm where you live</h1><p>Stand at home, at <b>${S.me.house} ${S.me.street}</b>. The app checks once that your phone is there. It keeps the distance to your street, not your position.</p>
+  <button class="primary big" data-gate="verify">${icon('locate')} Check my location</button><p id="gate-status" class="hint" aria-live="polite"></p>${footer()}`;
+
+const waiting = () => {
+  const s = S.me.status;
+  return html`${brand()}<h1>${s === 'pending' ? 'Waiting for approval' : s === 'rejected' ? 'Not approved' : 'Membership suspended'}</h1>
+    <p>${s === 'pending' ? 'Your location check passed. A coordinator now checks your name and address. This page opens the app by itself once you are approved.'
+      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${footer(s === 'pending')}`;
+};
+const footer = (code = true) => html`<div class="stack">${code && S.config.setup && html`<button class="quiet big" data-gate="code">I have a coordinator setup code</button>`}<button class="quiet big" data-gate="logout">Sign out</button></div>`;
+
+root.addEventListener('submit', e => {
+  e.preventDefault();
+  const form = e.target, f = Object.fromEntries(new FormData(form));
+  busy($('button.primary', form), async () => {
+    const me = await api(form.dataset.form === 'login' ? '/login' : '/signup', form.dataset.form === 'login' ? f : { ...f, area: f.area ?? S.area.id, consent: !!f.consent });
+    mode = 'signin'; await done(me);
+  });
+});
+root.addEventListener('change', async e => {
+  if (!e.target.matches('[data-gate-area]')) return;
+  S.area = await api(`/areas/${e.target.value}`);
+  $('#streets').innerHTML = [...new Set(S.area.streets.map(s => s.name))].sort().map(n => html`<option value="${n}"></option>`).join('');
+});
+root.addEventListener('click', e => {
+  const b = e.target.closest('[data-gate]'), act = b?.dataset.gate;
+  if (act === 'signup' || act === 'signin') { mode = act; redraw(); }
+  if (act === 'logout') busy(b, async () => { await api('/logout', {}); store.set('me', null); S.me = null; redraw(); });
+  if (act === 'verify') busy(b, async () => {
+    const p = $('#gate-status');
+    p.textContent = 'Finding your location. This can take up to 15 seconds.';
+    try {
+      const f = await getFix(x => { p.textContent = `Accurate to ${x.accuracy} m so far.`; });
+      await done(await api('/me/verify', { lat: f.lat, lon: f.lon, accuracy: f.accuracy }));
+    } catch (err) { p.textContent = ''; throw err; }
+  });
+  if (act === 'code') busy(b, async () => {
+    const r = await ask({ title: 'Coordinator setup code', text: 'The code is shown in the server log when the app starts for the first time.', ok: 'Use code', fields: [{ name: 'value', label: 'Setup code' }] });
+    if (r) await done(await api('/me/coordinator', r));
+  });
+});

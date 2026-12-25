@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+.tools/
+bin/
+obj/
+data/
+*.user
+.vs/
+# Earlier version of the server, kept on this computer only
+old-dotnet-server/

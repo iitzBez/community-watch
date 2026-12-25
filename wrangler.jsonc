@@ -1,0 +1,22 @@
+// Cloudflare settings. The setup code is a secret and is not in this file.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "community-watch",
+  "main": "server/index.js",
+  "compatibility_date": "2026-03-01",
+  "assets": { "directory": "public", "run_worker_first": ["/api/*", "/hub", "/i/*"] },
+  "durable_objects": { "bindings": [{ "name": "WATCH", "class_name": "Watch" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Watch"] }],
+  "observability": { "enabled": true },
+  "vars": {
+    "SECURITY_NAME": "Bull Security",
+    "SECURITY_WHATSAPP": "+27843066125", // test number, not Bull Security's
+    "SECURITY_NUMBER_IS_TEST": "true",
+    "REQUIRE_APPROVAL": "true",
+    "MAX_PER_SLOT": "4",
+    "BOOKING_DAYS_AHEAD": "14",
+    "HOME_MAX_DISTANCE_METRES": "150",
+    "CHECK_IN_MAX_DISTANCE_METRES": "80",
+    "MAX_GPS_ACCURACY_METRES": "100"
+  }
+}

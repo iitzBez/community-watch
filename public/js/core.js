@@ -1,0 +1,112 @@
+// Shared state and small helpers.
+export const S = {
+  config: null, me: null, area: null,
+  stats: {}, walked: {}, bookings: [], incidents: [],
+  duty: { me: null, coverage: null, people: [], positions: [] },
+  view: 'map', section: null, online: true
+};
+
+// ---- templates: values are escaped unless they come from html`` or raw()
+class Safe { constructor(s) { this.s = s; } toString() { return this.s; } }
+export const raw = s => new Safe(s);
+const esc = v => v == null || v === false || v === true ? '' : v instanceof Safe ? v.s : Array.isArray(v) ? v.map(esc).join('')
+  : String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const html = (parts, ...values) => new Safe(parts.reduce((out, p, i) => out + esc(values[i - 1]) + p));
+export const $ = (sel, el = document) => el.querySelector(sel);
+
+// ---- server
+export class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+export async function api(path, body, options = {}) {
+  let res;
+  try {
+    res = await fetch('/api' + path, {
+      method: options.method ?? (body === undefined ? 'GET' : 'POST'), keepalive: options.keepalive,
+      headers: { 'X-Watch': '1', ...(body !== undefined && !(body instanceof Blob) && { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body)
+    });
+  } catch { throw new ApiError('No connection. Check your signal and try again.', 0); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(data?.error ?? 'Something went wrong. Please try again.', res.status);
+  return data;
+}
+export const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } }
+};
+
+// ---- time, always shown in South African time
+const tz = 'Africa/Johannesburg';
+const fmt = o => { const f = new Intl.DateTimeFormat('en-ZA', { timeZone: tz, hourCycle: 'h23', ...o }); return t => f.format(new Date(t * 1000)); };
+export const now = () => Date.now() / 1000;
+export const time = fmt({ hour: '2-digit', minute: '2-digit' });
+export const dayLong = fmt({ weekday: 'long', day: 'numeric', month: 'long' });
+export const weekday = fmt({ weekday: 'short' });
+export const dayNum = fmt({ day: 'numeric' });
+const isoParts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+export const iso = t => isoParts.format(new Date(t * 1000));
+export const day = t => iso(t) === iso(now()) ? 'Today' : iso(t) === iso(now() + 86400) ? 'Tomorrow' : iso(t) === iso(now() - 86400) ? 'Yesterday' : dayLong(t);
+export function ago(t) {
+  const s = Math.max(0, now() - t);
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : s < 172800 ? 'yesterday' : `${Math.floor(s / 86400)} days ago`;
+}
+export function left(t) {
+  const m = Math.max(0, Math.ceil((t - now()) / 60));
+  return m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min` : `${Math.round(m / 1440)} days`;
+}
+
+// ---- area lookups
+export const section = id => S.area?.sections.find(s => s.id === id);
+export const streetsOf = id => S.area.streets.filter(s => s.section === id);
+export const streetName = s => s.part ? `${s.name} (${s.part})` : s.name;
+export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+
+// ---- icons
+const paths = {
+  map: '<path d="M9 4 3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5L9 4Z"/><path d="M9 4v13M15 6.5v13"/>',
+  shifts: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 2.8v4M16 2.8v4"/>',
+  report: '<path d="M12 3.5 2.5 20h19L12 3.5Z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+  radio: '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9.5 8V2.5M10 12h4M10 15h4"/>',
+  incidents: '<path d="M5 21V4M5 4.5c5-3 8 3 14 0v9c-6 3-9-3-14 0"/>',
+  phone: '<path d="M5 3.5h4l2 5-2.5 1.8a12 12 0 0 0 5.2 5.2L15.500 13l5 2v4a2 2 0 0 1-2.200 2A17 17 0 0 1 3 5.700 2 2 0 0 1 5 3.500Z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.500 4-6.500 8-6.500s7.200 2 8 6.500"/>',
+  close: '<path d="M5 5l14 14M19 5 5 19"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
+  mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
+  locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
+  camera: '<path d="M3 7.500h4.500L9 5h6l1.500 2.500H21V19.500H3V7.500Z"/><circle cx="12" cy="13" r="3.700"/>'
+};
+export const icon = name => raw(`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`);
+
+// ---- dialogs and messages
+export function toast(text, kind = '') {
+  if ([...document.querySelectorAll('.toast')].some(t => t.textContent === text)) return;
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`; el.textContent = text;
+  el.onclick = () => el.remove();
+  $('#alerts').append(el);
+  setTimeout(() => el.remove(), 7000);
+}
+
+/** Shows a dialog. Resolves to null when cancelled, otherwise an object with the field values. */
+export function ask({ title, text, fields = [], ok = 'OK', danger = false, cancel = 'Cancel' }) {
+  const d = $('#dialog');
+  d.innerHTML = html`<form method="dialog"><h2>${title}</h2>${text && html`<p>${text}</p>`}
+    ${fields.map(f => html`<label>${f.label}${f.type === 'textarea' ? html`<textarea name="${f.name}" rows="3" maxlength="500"></textarea>`
+      : html`<input name="${f.name}" type="${f.type ?? 'text'}" autocomplete="${f.autocomplete ?? 'off'}" ${f.required !== false ? 'required' : ''}>`}</label>`)}
+    <div class="row end">${cancel && html`<button type="button" class="quiet" data-cancel>${cancel}</button>`}<button class="${danger ? 'danger' : 'primary'}" value="ok">${ok}</button></div></form>`;
+  d.returnValue = '';
+  d.showModal();
+  return new Promise(resolve => {
+    const cancelButton = $('[data-cancel]', d);
+    if (cancelButton) cancelButton.onclick = () => d.close('');
+    d.onclose = () => resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('form', d))) : null);
+  });
+}
+
+/** Runs an action from a button: disables it while busy and shows any error. */
+export async function busy(button, work) {
+  if (button) button.disabled = true;
+  document.querySelectorAll('.toast.bad').forEach(t => t.remove());
+  try { return await work(); }
+  catch (e) { toast(e.message, 'bad'); if (!(e instanceof ApiError)) console.error(e); }
+  finally { if (button) button.disabled = false; }
+}

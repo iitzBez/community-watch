@@ -1,0 +1,263 @@
+// Builds an area file (boundary, streets, patrol sections of 4-8 streets) from OpenStreetMap.
+//
+//   dotnet run --project tools/AreaBuilder -- <osmRelationId> <areaId> "<Area name>" "<City>" <output.json> [overpass-dump.json]
+//
+// The relation id is the number in the address bar when you open the boundary on openstreetmap.org.
+using System.Text.Encodings.Web;
+using System.Text.Json;
+
+if (args.Length < 5) { Console.Error.WriteLine("Usage: <osmRelationId> <areaId> <name> <city> <output.json> [dump.json]"); return 1; }
+const int MinStreets = 4, MaxStreets = 8;
+const double LongStreet = 1150, PartLength = 800, TargetLength = 4200;
+var (relId, areaId, areaName, city, output) = (args[0], args[1], args[2], args[3], args[4]);
+if (!long.TryParse(relId, out _)) { Console.Error.WriteLine("The relation id must be a number."); return 1; }
+
+string raw;
+if (args.Length > 5) raw = File.ReadAllText(args[5]);
+else
+{
+    var query = $"""
+        [out:json][timeout:120];
+        rel({relId});out geom;
+        map_to_area->.w;
+        way(area.w)["highway"~"^(residential|tertiary|secondary|unclassified|living_street|road)$"]["name"];
+        out geom;
+        rel({relId});
+        node(around:3000)["place"="suburb"];
+        out;
+        """;
+    using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
+    http.DefaultRequestHeaders.UserAgent.ParseAdd("community-watch-area-builder/1.0");
+    var res = await http.PostAsync("https://overpass-api.de/api/interpreter", new FormUrlEncodedContent([new("data", query)]));
+    res.EnsureSuccessStatusCode();
+    raw = await res.Content.ReadAsStringAsync();
+}
+
+using var doc = JsonDocument.Parse(raw);
+var elements = doc.RootElement.GetProperty("elements").EnumerateArray().ToList();
+string? Tag(JsonElement e, string k) => e.TryGetProperty("tags", out var t) && t.TryGetProperty(k, out var v) ? v.GetString() : null;
+List<P> Geometry(JsonElement e) => e.GetProperty("geometry").EnumerateArray().Where(g => g.ValueKind == JsonValueKind.Object)
+    .Select(g => new P(g.GetProperty("lat").GetDouble(), g.GetProperty("lon").GetDouble())).ToList();
+
+// ---- boundary
+var rel = elements.First(e => e.GetProperty("type").GetString() == "relation" && e.GetProperty("id").GetInt64().ToString() == relId);
+var pieces = rel.GetProperty("members").EnumerateArray()
+    .Where(m => m.GetProperty("type").GetString() == "way" && m.GetProperty("role").GetString() != "inner").Select(Geometry).ToList();
+var rings = new List<List<P>>();
+while (pieces.Count > 0)
+{
+    var ring = pieces[0]; pieces.RemoveAt(0);
+    while (ring[0] != ring[^1])
+    {
+        var i = pieces.FindIndex(p => p[0] == ring[^1] || p[^1] == ring[^1]);
+        if (i < 0) break;
+        var next = pieces[i]; pieces.RemoveAt(i);
+        if (next[0] != ring[^1]) next.Reverse();
+        ring.AddRange(next.Skip(1));
+    }
+    rings.Add(ring);
+}
+Geo.Lat0 = rings[0].Average(p => p.Lat);
+bool InArea(P p) => rings.Any(r => Geo.Inside(p, r)) || rings.Any(r => Geo.DistToLine(p, r) < 30);
+
+// ---- streets: clip to the boundary, then cut very long streets into walkable parts
+var streets = new List<Unit>();
+var ways = elements.Where(e => e.GetProperty("type").GetString() == "way" && e.TryGetProperty("geometry", out _)
+    && Tag(e, "highway") is { } h && h is not ("primary" or "service") && Tag(e, "name") != null);
+foreach (var g in ways.GroupBy(w => Tag(w, "name")!))
+{
+    var lines = new List<List<P>>();
+    foreach (var w in g)
+    {
+        var cur = new List<P>();
+        foreach (var p in Geo.Densify(Geometry(w), 15))
+        {
+            if (InArea(p)) cur.Add(p);
+            else { if (cur.Count > 1) lines.Add(cur); cur = []; }
+        }
+        if (cur.Count > 1) lines.Add(cur);
+    }
+    var total = lines.Sum(Geo.Length);
+    if (total < 25) continue;
+    var parts = total > LongStreet ? (int)Math.Ceiling(total / PartLength) : 1;
+    if (parts == 1) { streets.Add(new Unit(g.Key, null, lines)); continue; }
+
+    var pts = lines.SelectMany(l => l).Select(Geo.XY).ToList();
+    double mx = pts.Average(p => p.X), my = pts.Average(p => p.Y);
+    double sxx = pts.Sum(p => (p.X - mx) * (p.X - mx)), syy = pts.Sum(p => (p.Y - my) * (p.Y - my)), sxy = pts.Sum(p => (p.X - mx) * (p.Y - my));
+    var angle = 0.5 * Math.Atan2(2 * sxy, sxx - syy);
+    double Along(P p) { var (x, y) = Geo.XY(p); return (x - mx) * Math.Cos(angle) + (y - my) * Math.Sin(angle); }
+    var sorted = lines.SelectMany(l => l).Select(Along).Order().ToList();
+    var cuts = Enumerable.Range(1, parts - 1).Select(i => sorted[sorted.Count * i / parts]).ToList();
+    var buckets = Enumerable.Range(0, parts).Select(_ => new List<List<P>>()).ToList();
+    foreach (var l in lines)
+    {
+        int Bucket(P p) { var a = Along(p); return cuts.Count(c => a >= c); }
+        var b = Bucket(l[0]); var cur = new List<P> { l[0] };
+        foreach (var p in l.Skip(1))
+        {
+            cur.Add(p);
+            var nb = Bucket(p);
+            if (nb == b) continue;
+            buckets[b].Add(cur); cur = [p]; b = nb;
+        }
+        if (cur.Count > 1) buckets[b].Add(cur);
+    }
+    var northSouth = Math.Abs(Math.Sin(angle)) > Math.Abs(Math.Cos(angle));
+    var ascending = northSouth ? Math.Sin(angle) > 0 : Math.Cos(angle) > 0;
+    var (lo, hi) = northSouth ? ("south", "north") : ("west", "east");
+    for (var i = 0; i < parts; i++)
+    {
+        var pos = ascending ? i : parts - 1 - i;
+        var label = pos == 0 ? lo : pos == parts - 1 ? hi : parts == 3 ? "middle" : $"middle {pos}";
+        if (buckets[i].Count > 0) streets.Add(new Unit(g.Key, label, buckets[i]));
+    }
+}
+
+// ---- which streets touch
+var n = streets.Count;
+var near = new bool[n, n];
+for (var i = 0; i < n; i++)
+    for (var j = i + 1; j < n; j++)
+    {
+        var (a, b) = (streets[i], streets[j]);
+        if (a.MinX > b.MaxX + 40 || b.MinX > a.MaxX + 40 || a.MinY > b.MaxY + 40 || b.MinY > a.MaxY + 40) continue;
+        near[i, j] = near[j, i] = a.Pts.Any(p => b.Pts.Any(q => (p.X - q.X) * (p.X - q.X) + (p.Y - q.Y) * (p.Y - q.Y) < 30 * 30));
+    }
+
+// ---- group into sections: compact, connected, 4-8 streets, similar walking distance (simulated annealing, fixed seed)
+var totalLen = streets.Sum(s => s.Len);
+var k = Math.Clamp((int)Math.Round(totalLen / TargetLength), (int)Math.Ceiling(n / 7.0), Math.Max(1, n / MinStreets));
+double SectionCost(List<int> m)
+{
+    if (m.Count == 0) return 1e7;
+    double w = 0, x = 0, y = 0, len = 0;
+    foreach (var i in m) { var s = streets[i]; w += s.Len + 100; x += s.Cx * (s.Len + 100); y += s.Cy * (s.Len + 100); len += s.Len; }
+    x /= w; y /= w;
+    double spread = 0;
+    foreach (var i in m) { var s = streets[i]; spread += (s.Var + (s.Cx - x) * (s.Cx - x) + (s.Cy - y) * (s.Cy - y)) * (s.Len + 100); }
+    var cost = spread / 1e6;
+    var seen = new HashSet<int> { m[0] }; var stack = new Stack<int>(seen); 
+    while (stack.Count > 0) { var i = stack.Pop(); foreach (var j in m) if (near[i, j] && seen.Add(j)) stack.Push(j); }
+    cost += (m.Count - seen.Count) * 350;
+    var distinct = m.Select(i => streets[i].Name).Distinct().Count();
+    cost += (m.Count - distinct) * 500;
+    if (distinct < MinStreets) cost += (MinStreets - distinct) * 4000;
+    if (distinct > MaxStreets) cost += (distinct - MaxStreets) * 4000;
+    var over = (len - TargetLength) / 1000; cost += over * over * 40;
+    return cost;
+}
+List<List<int>> best = []; var bestCost = double.MaxValue;
+for (var run = 0; run < 6; run++)
+{
+    var rnd = new Random(42 + run);
+    var seeds = new List<int> { rnd.Next(n) };
+    while (seeds.Count < k)
+        seeds.Add(Enumerable.Range(0, n).Where(i => !seeds.Contains(i)).MaxBy(i => seeds.Min(s => D2(i, s)) * (0.6 + rnd.NextDouble())));
+    double D2(int i, int j) => Math.Pow(streets[i].Cx - streets[j].Cx, 2) + Math.Pow(streets[i].Cy - streets[j].Cy, 2);
+    var of = new int[n]; var sec = Enumerable.Range(0, k).Select(_ => new List<int>()).ToList();
+    for (var i = 0; i < n; i++) { of[i] = Enumerable.Range(0, k).MinBy(c => D2(i, seeds[c])); sec[of[i]].Add(i); }
+    var neighbours = Enumerable.Range(0, n).Select(i => Enumerable.Range(0, n).Where(j => j != i).OrderBy(j => near[i, j] ? 0 : D2(i, j)).Take(14).ToArray()).ToArray();
+    var costs = sec.Select(SectionCost).ToArray(); var total = costs.Sum();
+    const int steps = 900_000;
+    for (var step = 0; step < steps; step++)
+    {
+        var temp = 400 * Math.Pow(0.002, step / (double)steps);
+        var i = rnd.Next(n); var j = neighbours[i][rnd.Next(neighbours[i].Length)];
+        int a = of[i], b = of[j]; if (a == b) continue;
+        var swap = rnd.Next(3) == 0;
+        var na = sec[a].Where(x => x != i).ToList(); var nb = sec[b].Append(i).ToList();
+        if (swap) { na.Add(j); nb.Remove(j); }
+        double ca = SectionCost(na), cb = SectionCost(nb), delta = ca + cb - costs[a] - costs[b];
+        if (delta > 0 && rnd.NextDouble() > Math.Exp(-delta / temp)) continue;
+        sec[a] = na; sec[b] = nb; costs[a] = ca; costs[b] = cb; total += delta; of[i] = b; if (swap) of[j] = a;
+    }
+    Console.WriteLine($"run {run}: cost {total:0}");
+    if (total < bestCost) { bestCost = total; best = sec.Select(s => s.ToList()).ToList(); }
+}
+
+// ---- name sections after the nearest suburb, numbered north to south
+var suburbs = elements.Where(e => e.GetProperty("type").GetString() == "node" && Tag(e, "place") == "suburb")
+    .Select(e => (Name: Tag(e, "name")!, Pos: Geo.XY(new P(e.GetProperty("lat").GetDouble(), e.GetProperty("lon").GetDouble())))).ToList();
+string Suburb(List<int> m) => suburbs.Count == 0 ? areaName : m.SelectMany(i => streets[i].Pts)
+    .GroupBy(p => suburbs.MinBy(s => Math.Pow(s.Pos.X - p.X, 2) + Math.Pow(s.Pos.Y - p.Y, 2)).Name).MaxBy(g => g.Count())!.Key
+    .Replace("Monumentpark", "Monument Park");
+var ordered = best.OrderByDescending(m => m.Average(i => streets[i].Cy)).ToList();
+var perSuburb = new Dictionary<string, int>();
+var sections = ordered.Select((m, idx) =>
+{
+    var sub = Suburb(m); perSuburb[sub] = perSuburb.GetValueOrDefault(sub) + 1;
+    return new { id = $"{areaId}-{idx + 1:00}", number = idx + 1, name = $"{sub} {perSuburb[sub]}", suburb = sub, length = Math.Round(m.Sum(i => streets[i].Len)), members = m };
+}).ToList();
+
+double[] Pt(P p) => [Math.Round(p.Lat, 6), Math.Round(p.Lon, 6)];
+var result = new
+{
+    id = areaId, name = areaName, city, source = $"OpenStreetMap relation {relId} (ODbL)",
+    boundary = rings.Select(r => Geo.Simplify(r, 4).Select(Pt)),
+    sections = sections.Select(s => new { s.id, s.number, s.name, s.suburb, s.length }),
+    streets = sections.SelectMany(s => s.members.OrderBy(i => streets[i].Name).Select(i => new
+    {
+        id = $"{areaId}-s{i + 1:000}", name = streets[i].Name, part = streets[i].Part, section = s.id, length = Math.Round(streets[i].Len),
+        lines = streets[i].Lines.Select(l => Geo.Simplify(l, 2).Select(Pt))
+    }))
+};
+File.WriteAllText(output, JsonSerializer.Serialize(result, new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+foreach (var s in sections)
+    Console.WriteLine($"{s.number,2} {s.name,-24} {s.members.Count} streets {s.length / 1000:0.0} km  cost {SectionCost(s.members):0}  {string.Join(", ", s.members.Select(i => streets[i].Name + (streets[i].Part is { } p ? $" ({p})" : "")))}");
+Console.WriteLine($"{n} street parts, {sections.Count} sections -> {output}");
+if (sections.Any(s => s.members.Select(i => streets[i].Name).Distinct().Count() is < MinStreets or > MaxStreets)) Console.WriteLine("WARNING: some sections fall outside 4-8 streets.");
+return 0;
+
+record struct P(double Lat, double Lon);
+
+class Unit
+{
+    public string Name; public string? Part; public List<List<P>> Lines; public List<(double X, double Y)> Pts;
+    public double Len, Cx, Cy, Var, MinX, MaxX, MinY, MaxY;
+    public Unit(string name, string? part, List<List<P>> lines)
+    {
+        Name = name; Part = part; Lines = lines; Len = lines.Sum(Geo.Length); Pts = lines.SelectMany(l => l).Select(Geo.XY).ToList();
+        Cx = Pts.Average(p => p.X); Cy = Pts.Average(p => p.Y); Var = Pts.Average(p => (p.X - Cx) * (p.X - Cx) + (p.Y - Cy) * (p.Y - Cy));
+        MinX = Pts.Min(p => p.X); MaxX = Pts.Max(p => p.X); MinY = Pts.Min(p => p.Y); MaxY = Pts.Max(p => p.Y);
+    }
+}
+
+static class Geo
+{
+    public static double Lat0;
+    public static (double X, double Y) XY(P p) => (p.Lon * 111320 * Math.Cos(Lat0 * Math.PI / 180), p.Lat * 110574);
+    public static double Dist(P a, P b) { var (x, y) = XY(a); var (u, v) = XY(b); return Math.Sqrt((x - u) * (x - u) + (y - v) * (y - v)); }
+    public static double Length(List<P> l) { double t = 0; for (var i = 1; i < l.Count; i++) t += Dist(l[i - 1], l[i]); return t; }
+    public static IEnumerable<P> Densify(List<P> l, double step)
+    {
+        yield return l[0];
+        for (var i = 1; i < l.Count; i++)
+        {
+            var c = Math.Max(1, (int)Math.Ceiling(Dist(l[i - 1], l[i]) / step));
+            for (var j = 1; j <= c; j++) yield return new P(l[i - 1].Lat + (l[i].Lat - l[i - 1].Lat) * j / c, l[i - 1].Lon + (l[i].Lon - l[i - 1].Lon) * j / c);
+        }
+    }
+    public static bool Inside(P p, List<P> r)
+    {
+        var c = false;
+        for (int i = 0, j = r.Count - 1; i < r.Count; j = i++)
+            if (r[i].Lat > p.Lat != r[j].Lat > p.Lat && p.Lon < (r[j].Lon - r[i].Lon) * (p.Lat - r[i].Lat) / (r[j].Lat - r[i].Lat) + r[i].Lon) c = !c;
+        return c;
+    }
+    static double SegDist((double X, double Y) p, (double X, double Y) a, (double X, double Y) b)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y, l = dx * dx + dy * dy, t = l == 0 ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / l, 0, 1);
+        double x = p.X - a.X - t * dx, y = p.Y - a.Y - t * dy; return Math.Sqrt(x * x + y * y);
+    }
+    public static double DistToLine(P p, List<P> l) { var q = XY(p); var m = double.MaxValue; for (var i = 1; i < l.Count; i++) m = Math.Min(m, SegDist(q, XY(l[i - 1]), XY(l[i]))); return m; }
+    public static List<P> Simplify(List<P> l, double tol)
+    {
+        if (l.Count < 3) return l;
+        int at = 0; double max = 0;
+        var closed = l[0] == l[^1];
+        for (var i = 1; i < l.Count - 1; i++) { var d = closed ? Dist(l[i], l[0]) : SegDist(XY(l[i]), XY(l[0]), XY(l[^1])); if (d > max) (max, at) = (d, i); }
+        if (max <= tol) return [l[0], l[^1]];
+        return [.. Simplify(l[..(at + 1)], tol), .. Simplify(l[at..], tol).Skip(1)];
+    }
+}

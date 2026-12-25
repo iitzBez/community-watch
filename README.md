@@ -1,0 +1,78 @@
+# Community Watch
+
+Web app for neighbourhood patrols, starting with Monument Park (Ward 42), Pretoria. It runs on Cloudflare's free plan.
+
+| Folder | What it is |
+| --- | --- |
+| `public/` | The app itself: plain HTML, CSS and JavaScript with no build step |
+| `server/` | The server, a Cloudflare Worker. `watch.js` holds the database, live positions, radio and calls in one Durable Object; `api.js` has the rules |
+| `areas/` | One file per watch area: boundary, streets and sections |
+| `tools/` | `AreaBuilder` makes area files, `LocalTest` runs the app on this computer |
+
+## Putting it live
+
+A push to `main` on GitHub goes live by itself once Cloudflare is connected. To connect it the first time:
+
+1. In the Cloudflare dashboard open Workers & Pages, choose Create, then import this repository. The name must be `community-watch`. Leave the build command empty and the deploy command as `npx wrangler deploy`.
+2. After the first deploy, open the Worker's Settings, then Variables and Secrets. Add a **Secret** called `SETUP_CODE` with a long code that nobody can guess.
+3. Open the site, sign up, and press "I have a coordinator setup code". That makes you the first coordinator. The code stops working once there is a coordinator.
+
+Everyone after that signs up, passes the GPS check at home, and waits for a coordinator to approve them.
+
+## Run it on this computer
+
+```powershell
+dotnet run --project tools\LocalTest
+```
+
+Open http://localhost:5180/__engine and keep that tab open: it runs the server code. Then open the app at http://localhost:5180. The setup code is `LOCALTEST1`, and a test bar lets you pretend to be somewhere else. To try two members, also open http://127.0.0.1:5180. The database is empty on every start.
+
+This uses stand-ins for Cloudflare's features, so it checks the app's own rules, not Cloudflare's behaviour.
+
+## Settings (`wrangler.jsonc`, under `vars`)
+
+| Setting | Meaning |
+| --- | --- |
+| `SECURITY_WHATSAPP`, `SECURITY_NAME` | Who receives reports. **This is a test number now.** Put Bull Security's number here before real patrols. |
+| `SECURITY_NUMBER_IS_TEST` | Adds "(TEST MESSAGE)" to reports. Set to `"false"` before real patrols. |
+| `REQUIRE_APPROVAL` | A coordinator must approve members after the GPS check. |
+| `HOME_MAX_DISTANCE_METRES` | How close to their street a new member must be (150). |
+| `CHECK_IN_MAX_DISTANCE_METRES` | How close to a street in the booked section a check-in must be (80). |
+| `MAX_GPS_ACCURACY_METRES` | GPS readings less precise than this are refused (100). |
+| `MAX_PER_SLOT`, `BOOKING_DAYS_AHEAD` | People per hour in a section (4), and how far ahead can be booked (14 days). |
+
+`TEST_MODE` lets members pretend to be anywhere. Never set it on the live site.
+
+## How the rules are enforced (on the server)
+
+- **Check-in:** needs a booking for the current hour and a GPS position inside that section.
+- **Live location:** accepted only while checked in, sent only to members of that section, kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
+- **Radio and calls:** only between people who are checked in. Sound passes through the server and is not recorded.
+- **Reports:** WhatsApp opens with the text typed out, and the member presses send. WhatsApp links cannot carry photos, so the message holds a private link to a page with the photos and pin. Links work for 30 days.
+
+A GPS position sent by a phone can be faked by someone determined. That is why coordinator approval is on by default.
+
+## Free plan limits
+
+Limits reset at 02:00 South African time. Going over one causes errors until then, not a bill.
+
+- 100,000 requests a day. Twenty live messages count as one, so that is about 55 hours of non-stop talking on the radio.
+- 1 GB of storage. New photos are refused at 900 MB so that bookings and reports keep working.
+
+## Adding another area
+
+Find the boundary on openstreetmap.org and note its relation number, then:
+
+```powershell
+dotnet run -c Release --project tools\AreaBuilder -- 3598529 w42 "Monument Park (Ward 42)" Pretoria areas\w42.json
+```
+
+Use a new id, name and file for each area, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Section names come from the nearest suburb and can be edited in the file. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
+
+## Before real members join
+
+Set the security number, check with Bull Security how they want to receive reports, and have the privacy notice checked against POPIA. Cloudflare has no data centre in Africa for this kind of storage, so members' details are stored outside South Africa.
+
+## Credits
+
+Map data © OpenStreetMap contributors (ODbL). Leaflet (BSD-2), Overpass typeface (OFL).

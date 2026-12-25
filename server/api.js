@@ -1,0 +1,348 @@
+// Everything the app asks for over /api, plus the public report page under /i.
+import { areas } from './areas.js';
+import { reportPage, TYPES } from './report-page.js';
+import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, randomHex, randomWord, sameText, sign, hashPassword, checkPassword } from './util.js';
+
+const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
+const MAX_PHOTO = 1900 * 1024;                // phones shrink photos to well under this
+const MAX_DATABASE = 900 * 1024 * 1024;       // the free plan stops all saving at 1 GB, so photos stop first
+
+// ---------------------------------------------------------------- sign-in cookie
+const cookie = (request, value, age) => `watch=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+async function signIn(w, request, u, body) {
+  const expires = now() + SESSION;
+  return Response.json(body, { headers: { 'Set-Cookie': cookie(request, `${u.id}.${expires}.${await sign(w.secret, `${u.id}.${expires}.${u.stamp}`)}`, SESSION) } });
+}
+const signOut = request => Response.json({}, { headers: { 'Set-Cookie': cookie(request, '', 0) } });
+
+/** The signed-in member, loaded fresh every time, so a suspension takes effect at once. */
+export async function member(w, request, { active = true, coordinator = false } = {}) {
+  const [id, expires, mac] = (/(?:^|;\s*)watch=([^;]*)/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '').split('.');
+  const claimed = id && mac && +expires > now() ? w.user(id) : null;
+  const valid = claimed && await sameText(mac, await sign(w.secret, `${id}.${expires}.${claimed.stamp}`));
+  const u = valid ? w.user(id) : null; // read again: it may have changed while the signature was checked
+  if (!u || u.stamp !== claimed.stamp) throw new Fail('Please sign in.', 401);
+  if (active && u.status !== 'active') throw new Fail('Your membership is not active yet.', 403);
+  if (coordinator && !u.coordinator) throw new Fail('Only coordinators can do this.', 403);
+  u.expires = +expires;
+  return u;
+}
+
+const setting = (w, name) => Number(w.env[name]);
+const setupOpen = w => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users WHERE coordinator=1 LIMIT 1');
+const area = u => areas.get(u.area);
+const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
+const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
+const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, sections: mySections(w, u.id) });
+const dutyDto = d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
+const goodPassword = p => { if (typeof p !== 'string' || p.length < 8 || p.length > 200) throw new Fail('Use a password of at least 8 characters.'); return p; };
+function goodFix(w, f) {
+  if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
+  if (f.accuracy > setting(w, 'MAX_GPS_ACCURACY_METRES')) throw new Fail(`Your GPS is only accurate to ${Math.round(f.accuracy)} m. Go outside, wait a few seconds and try again.`);
+  return f;
+}
+
+/** End of the unbroken run of booked hours in this section that includes the given slot. */
+function runEnd(w, user, section, slot) {
+  const starts = new Set(w.all('SELECT start FROM bookings WHERE user_id=? AND section_id=? AND start>=?', user, section, slot).map(b => b.start));
+  while (starts.has(slot)) slot += SLOT;
+  return slot;
+}
+/** Keeps a running patrol's end time in step when the member books or cancels a following hour. */
+function updateEnd(w, user) {
+  const d = w.onDuty(user), ends = d && runEnd(w, user, d.patrol.section_id, slotOf(now()));
+  if (d && ends > now()) w.setEnds(user, ends);
+}
+
+function imageType(b) {
+  const at = (i, ...v) => v.every((x, n) => b[i + n] === x);
+  return b.length <= 12 ? null : at(0, 0xFF, 0xD8) ? 'image/jpeg' : at(0, 0x89, 0x50, 0x4E, 0x47) ? 'image/png' : at(0, 82, 73, 70, 70) && at(8, 87, 69, 66, 80) ? 'image/webp' : null;
+}
+const findReport = (w, token) => TOKEN.test(token) ? w.one('SELECT * FROM incidents WHERE token=? AND created>?', token, now() - REPORT_LIFE) : null;
+
+// ================================================================ routes
+// [method, path, who may use it, handler]. "auth" and "user" also limit how often it can be used per minute.
+const OPEN = null, ANY = { active: false }, ACTIVE = {}, COORDINATOR = { coordinator: true };
+const routes = [
+  ['GET', '/api/config', OPEN, ({ w }) => ({
+    security: { name: w.env.SECURITY_NAME, phone: w.env.SECURITY_WHATSAPP, isTest: w.env.SECURITY_NUMBER_IS_TEST !== 'false' },
+    setup: setupOpen(w), testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
+    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city }))
+  })],
+  ['GET', '/api/areas/:id', OPEN, ({ p }) => { if (!areas.has(p.id)) throw notFound(); return areas.get(p.id).file; }],
+
+  // ---------------------------------------------------------------- accounts
+  ['POST', '/api/signup', OPEN, async ({ w, b, request }) => {
+    const first = text(b.first), last = text(b.last), house = text(b.house), street = text(b.street), number = phone(b.phone);
+    if (!first || first.length > 60 || !last || last.length > 60) throw new Fail('Enter your name and surname.');
+    if (!number) throw new Fail('Enter a valid cellphone number, for example 082 123 4567.');
+    if (!house || house.length > 40 || street.length < 2 || street.length > 80) throw new Fail('Enter your house number and street.');
+    goodPassword(b.password);
+    if (b.consent !== true) throw new Fail('Please accept the code of conduct and privacy notice.');
+    if (!areas.has(b.area)) throw new Fail('Choose your area.');
+    const match = areas.get(b.area).file.streets.find(s => s.name.toLowerCase() === street.toLowerCase())?.name;
+    const u = w.one(`INSERT INTO users(id,area,first,last,phone,pass,stamp,house,street,street_listed,status,created) VALUES(?,?,?,?,?,?,?,?,?,?,'unverified',?)
+      ON CONFLICT(phone) DO NOTHING RETURNING *`, randomHex(16), b.area, first, last, number, await hashPassword(b.password), randomHex(12), house, match ?? street, match ? 1 : 0, now());
+    if (!u) throw new Fail('There is already an account with this number. Sign in instead.', 409);
+    return signIn(w, request, u, meDto(w, u));
+  }, 'auth'],
+
+  ['POST', '/api/login', OPEN, async ({ w, b, request }) => {
+    const number = phone(b.phone) ?? '', key = `login ${number}`;
+    // Slows down password guessing on one number, whichever network the guesses come from. Counted before the slow check, so guesses cannot run side by side.
+    if (w.tries(key) >= 8) throw new Fail('Too many wrong passwords. Try again in 15 minutes.', 429);
+    if (number) w.addTry(key, 900, true);
+    const u = w.one('SELECT * FROM users WHERE phone=?', number);
+    if (!u || !await checkPassword(u.pass, b.password)) throw new Fail('The number or password is wrong.', 401);
+    w.all('DELETE FROM tries WHERE name=?', key);
+    return signIn(w, request, u, meDto(w, u));
+  }, 'auth'],
+
+  ['POST', '/api/logout', OPEN, ({ request }) => signOut(request)],
+  ['GET', '/api/me', ANY, ({ w, u, request }) => u.expires - now() < SESSION / 2 ? signIn(w, request, u, meDto(w, u)) : meDto(w, u)],
+
+  // Verification: the phone must be at the home address given at sign-up.
+  ['POST', '/api/me/verify', ANY, ({ w, u, b }) => {
+    if (u.status !== 'unverified') return meDto(w, u);
+    const f = goodFix(w, b), distance = u.street_listed ? area(u).distanceToStreet(u.street, f.lat, f.lon) : null;
+    if (distance === null && !area(u).contains(f.lat, f.lon)) throw new Fail(`You are not inside ${area(u).file.name}. Try again when you are at home.`);
+    if (distance > setting(w, 'HOME_MAX_DISTANCE_METRES')) throw new Fail(`You are about ${metres(distance)} from ${u.street}. Try again when you are at home.`);
+    // An address that is not on the map always needs a person to look at it.
+    const status = w.env.REQUIRE_APPROVAL !== 'false' || !u.street_listed ? 'pending' : 'active';
+    return meDto(w, w.one('UPDATE users SET status=?, gps_distance=?, gps_accuracy=?, gps_at=? WHERE id=? RETURNING *', status, distance, f.accuracy, now(), u.id));
+  }, 'user'],
+
+  ['POST', '/api/me/coordinator', ANY, async ({ w, u, b }) => {
+    const right = await sameText(text(b.value).toUpperCase(), text(w.env.SETUP_CODE).toUpperCase());
+    if (!right || !setupOpen(w) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
+    return meDto(w, w.one("UPDATE users SET coordinator=1, status='active' WHERE id=? RETURNING *", u.id));
+  }, 'auth'],
+
+  ['POST', '/api/me/password', ANY, async ({ w, u, b, request }) => {
+    if (!await checkPassword(u.pass, b.current)) throw new Fail('Your current password is wrong.');
+    const pass = await hashPassword(goodPassword(b.password));
+    const changed = w.one('UPDATE users SET pass=?, stamp=? WHERE id=? RETURNING *', pass, randomHex(12), u.id);
+    if (!changed) throw new Fail('Please sign in.', 401);
+    w.disconnect(u.id);
+    return signIn(w, request, changed, {});
+  }, 'auth'],
+
+  ['POST', '/api/me/delete', ANY, async ({ w, u, b, request }) => {
+    if (!await checkPassword(u.pass, b.password)) throw new Fail('Your password is wrong.');
+    w.endPatrol(u.id);
+    w.ctx.storage.transactionSync(() => {
+      for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
+      for (const table of ['members', 'bookings', 'patrols', 'incidents']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
+      w.all('DELETE FROM users WHERE id=?', u.id);
+    });
+    w.disconnect(u.id);
+    w.sendArea(u.area, 'bookings');
+    return signOut(request);
+  }, 'auth'],
+
+  // ---------------------------------------------------------------- sections
+  ['GET', '/api/sections', ACTIVE, ({ w, u }) => {
+    const count = (query, ...values) => new Map(w.all(query, ...values).map(r => [r.id, r.n]));
+    const members = count("SELECT m.section_id id, COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE u.status='active' GROUP BY m.section_id");
+    const booked = count('SELECT section_id id, COUNT(DISTINCT start) n FROM bookings WHERE start>=? AND start<? GROUP BY section_id', slotOf(now()), now() + DAY);
+    const walked = count('SELECT street_id id, at n FROM walked'), mine = new Set(mySections(w, u.id)), duty = w.patrolling(u.area);
+    return {
+      sections: area(u).file.sections.map(({ id }) => ({ id, members: members.get(id) ?? 0, bookedHours: booked.get(id) ?? 0, onDuty: duty.filter(d => d.patrol.section_id === id).length, mine: mine.has(id) })),
+      walked: Object.fromEntries(area(u).file.streets.filter(s => walked.has(s.id)).map(s => [s.id, walked.get(s.id)]))
+    };
+  }],
+  ['POST', '/api/sections/:id/join', ACTIVE, ({ w, u, p }) => { w.all('INSERT OR IGNORE INTO members(user_id,section_id) VALUES(?,?)', u.id, known(u, p.id)); return {}; }],
+  ['POST', '/api/sections/:id/leave', ACTIVE, ({ w, u, p }) => {
+    if (w.onDuty(u.id)?.patrol.section_id === p.id) throw new Fail('End your patrol before you leave this section.');
+    w.all('DELETE FROM members WHERE user_id=? AND section_id=?', u.id, p.id);
+    w.all('DELETE FROM bookings WHERE user_id=? AND section_id=? AND start>?', u.id, p.id, now() - SLOT);
+    w.sendArea(u.area, 'bookings');
+    return {};
+  }],
+  ['GET', '/api/sections/:id/day', ACTIVE, ({ w, u, p, url }) => {
+    const date = url.searchParams.get('date') ?? '', from = /^\d{4}-\d\d-\d\d$/.test(date) ? Date.parse(`${date}T00:00:00+02:00`) / 1000 : NaN;
+    known(u, p.id);
+    if (!Number.isFinite(from)) throw new Fail('Choose a day.');
+    const rows = w.all(`SELECT b.id, b.start, b.user_id, u.first, u.last, EXISTS(SELECT 1 FROM patrols p WHERE p.user_id=b.user_id AND p.section_id=b.section_id
+        AND p.started<b.start+3600 AND COALESCE(p.ended,p.ends)>b.start) checked_in
+      FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.section_id=? AND b.start>=? AND b.start<? AND u.status='active' ORDER BY b.id`, p.id, from, from + DAY);
+    return Array.from({ length: 24 }, (_, h) => from + h * SLOT).map(start => ({
+      start, people: rows.filter(r => r.start === start).map(r => ({ booking: r.id, name: short(r), me: r.user_id === u.id, checkedIn: !!r.checked_in }))
+    }));
+  }],
+  ['GET', '/api/sections/:id/log', ACTIVE, ({ w, u, p }) => {
+    if (!mySections(w, u.id).includes(p.id)) throw new Fail('Join this section to see its patrols.', 403);
+    return w.all(`SELECT p.id, u.first, u.last, p.started, p.ended, p.note, p.streets_walked walked, p.streets_total total
+      FROM patrols p JOIN users u ON u.id=p.user_id WHERE p.section_id=? AND p.ended IS NOT NULL ORDER BY p.started DESC LIMIT 15`, p.id)
+      .map(({ first, last, ...r }) => ({ ...r, name: short({ first, last }) }));
+  }],
+
+  // ---------------------------------------------------------------- bookings
+  ['GET', '/api/bookings', ACTIVE, ({ w, u }) => w.all('SELECT id, section_id section, start FROM bookings WHERE user_id=? AND start>? ORDER BY start', u.id, now() - SLOT)],
+  ['POST', '/api/bookings', ACTIVE, ({ w, u, b }) => {
+    const section = known(u, b.section), starts = Array.isArray(b.starts) ? [...new Set(b.starts)] : [];
+    if (!starts.length || starts.length > 24) throw new Fail('Choose at least one hour.');
+    const limit = startOfDay(now()) + (setting(w, 'BOOKING_DAYS_AHEAD') + 1) * DAY;
+    if (starts.some(s => !Number.isInteger(s) || s % SLOT || s + SLOT <= now() || s >= limit)) throw new Fail('One of those hours can no longer be booked.');
+    w.ctx.storage.transactionSync(() => { // all hours or none
+      w.all('INSERT OR IGNORE INTO members(user_id,section_id) VALUES(?,?)', u.id, section);
+      for (const start of starts) {
+        if (!w.one('INSERT INTO bookings(user_id,section_id,start) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING id', u.id, section, start)) throw new Fail(`You already have a booking at ${hhmm(start)}.`, 409);
+        if (w.one("SELECT COUNT(*) n FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.section_id=? AND b.start=?", section, start).n > setting(w, 'MAX_PER_SLOT')) throw new Fail(`The ${hhmm(start)} hour is full.`, 409);
+      }
+    });
+    updateEnd(w, u.id);
+    w.sendArea(u.area, 'bookings');
+    return {};
+  }],
+  ['DELETE', '/api/bookings/:id', ACTIVE, ({ w, u, p }) => {
+    const booking = w.one('SELECT * FROM bookings WHERE id=? AND user_id=?', Number(p.id) || 0, u.id);
+    if (!booking) throw notFound();
+    if (booking.start + SLOT <= now()) throw new Fail('This shift is already over.');
+    if (booking.start <= now() && w.onDuty(u.id)?.patrol.section_id === booking.section_id) throw new Fail('You are on patrol now. End the patrol instead.');
+    w.all('DELETE FROM bookings WHERE id=?', booking.id);
+    updateEnd(w, u.id);
+    w.sendArea(u.area, 'bookings');
+    return {};
+  }],
+
+  // ---------------------------------------------------------------- duty
+  ['GET', '/api/duty', ACTIVE, ({ w, u }) => {
+    const mine = w.onDuty(u.id), duty = w.patrolling(u.area), sections = new Set(mySections(w, u.id));
+    return {
+      me: mine && dutyDto(mine), coverage: mine && w.coverage(mine), people: duty.map(dutyDto),
+      // Live positions only for sections this member belongs to.
+      positions: duty.filter(d => d.position && sections.has(d.patrol.section_id)).map(d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, position: d.position }))
+    };
+  }],
+  // Check-in: needs a booking for this hour and a GPS position inside the booked section.
+  ['POST', '/api/duty/checkin', ACTIVE, ({ w, u, b }) => {
+    if (w.onDuty(u.id)) throw new Fail('You are already checked in.');
+    const booking = w.one('SELECT * FROM bookings WHERE user_id=? AND start=?', u.id, slotOf(now()));
+    if (!booking) throw new Fail('You have no shift booked for this hour. Book it first, then check in.');
+    const f = goodFix(w, b), distance = area(u).distanceToSection(booking.section_id, f.lat, f.lon);
+    if (distance > setting(w, 'CHECK_IN_MAX_DISTANCE_METRES')) throw new Fail(`You are not in ${area(u).sections.get(booking.section_id).name} yet. The nearest street in your section is ${metres(distance)} away.`);
+    w.startPatrol(u, booking.section_id, runEnd(w, u.id, booking.section_id, booking.start));
+    w.move(u.id, f.lat, f.lon, f.accuracy);
+    return {};
+  }, 'user'],
+  ['POST', '/api/duty/end', ACTIVE, ({ w, u, b }) => { w.endPatrol(u.id, clip(b.text, 500)); return {}; }],
+
+  // ---------------------------------------------------------------- incidents
+  ['GET', '/api/incidents', ACTIVE, ({ w, u }) => {
+    const photos = Object.groupBy(w.all('SELECT p.token, p.id FROM photos p JOIN incidents i ON i.token=p.token WHERE i.area=? ORDER BY p.created', u.area), p => p.token);
+    return w.all('SELECT i.*, u.first, u.last, u.phone FROM incidents i JOIN users u ON u.id=i.user_id WHERE i.area=? ORDER BY i.created DESC LIMIT 100', u.area).map(i => {
+      const mine = i.user_id === u.id;
+      return { token: i.token, section: i.section_id, type: i.type, typeName: TYPES[i.type], text: i.text, people: i.people, vehicle: i.vehicle, direction: i.direction, inProgress: !!i.in_progress, weapons: !!i.weapons,
+        lat: i.lat, lon: i.lon, accuracy: i.accuracy, created: i.created, closed: i.closed, outcome: i.outcome,
+        by: short(i), phone: u.coordinator ? i.phone : null, mine, canClose: !i.closed && (!!u.coordinator || mine), photos: (photos[i.token] ?? []).map(p => p.id) };
+    });
+  }],
+  // The phone chooses the token, so the WhatsApp link is ready before the report has uploaded and a resend is harmless.
+  ['POST', '/api/incidents', ACTIVE, ({ w, u, b }) => {
+    if (!TOKEN.test(b.token) || !Object.hasOwn(TYPES, b.type)) throw new Fail('Choose what kind of incident this is.');
+    const photoOwner = w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', b.token)?.user_id;
+    if (photoOwner && photoOwner !== u.id) throw notFound();
+    const at = validFix({ ...b, accuracy: b.accuracy ?? 0 }) ? b : {};
+    const added = w.one(`INSERT INTO incidents(token,area,section_id,user_id,type,text,people,vehicle,direction,in_progress,weapons,lat,lon,accuracy,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(token) DO NOTHING RETURNING id`, b.token, u.area, at.lat === undefined ? null : area(u).nearestSection(at.lat, at.lon, 150), u.id, b.type, clip(b.text, 2000) ?? '',
+      clip(b.people, 500), clip(b.vehicle, 300), clip(b.direction, 300), b.inProgress ? 1 : 0, b.weapons ? 1 : 0, at.lat ?? null, at.lon ?? null, at.accuracy ?? null, now());
+    if (added) w.sendArea(u.area, 'incident', b.token, true, u.id);
+    return {};
+  }, 'user'],
+  ['POST', '/api/incidents/:token/photos', ACTIVE, async ({ w, u, p, request }) => {
+    if (!TOKEN.test(p.token)) throw notFound();
+    const size = Number(request.headers.get('Content-Length') ?? NaN);
+    if (!(size <= MAX_PHOTO)) throw new Fail('That photo is too large.', 413);
+    const data = await request.arrayBuffer(), type = imageType(new Uint8Array(data));
+    if (data.byteLength > MAX_PHOTO) throw new Fail('That photo is too large.', 413);
+    if (!type) throw new Fail('Only photos can be attached.');
+    if (w.sql.databaseSize > MAX_DATABASE) throw new Fail('Photo storage is full. Tell your coordinator.', 409);
+    const report = w.one('SELECT user_id FROM incidents WHERE token=?', p.token), owner = report ?? w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', p.token);
+    if (owner && owner.user_id !== u.id) throw notFound();
+    if (w.one('SELECT COUNT(*) n FROM photos WHERE token=?', p.token).n >= 6) throw new Fail('You can add up to 6 photos.');
+    const id = randomHex(16);
+    w.ctx.storage.transactionSync(() => {
+      w.all('INSERT INTO photo_data(id,data) VALUES(?,?)', id, data);
+      w.all('INSERT INTO photos(id,token,user_id,type,created) VALUES(?,?,?,?,?)', id, p.token, u.id, type, now());
+    });
+    if (report) w.sendArea(u.area, 'incident', p.token, false, u.id); else w.schedule();
+    return { id };
+  }, 'user'],
+  ['POST', '/api/incidents/:token/close', ACTIVE, ({ w, u, p, b }) => {
+    if (!w.one('UPDATE incidents SET closed=?, outcome=? WHERE token=? AND area=? AND closed IS NULL AND (user_id=? OR ?) RETURNING id', now(), clip(b.outcome, 500), p.token, u.area, u.id, u.coordinator)) throw notFound();
+    w.sendArea(u.area, 'incident', p.token, false, u.id);
+    return {};
+  }],
+
+  // ---------------------------------------------------------------- coordinators
+  ['GET', '/api/coordinator/members', COORDINATOR, ({ w, u }) => {
+    const all = w.all('SELECT * FROM users WHERE area=? ORDER BY created DESC', u.area), home = m => `${m.house}|${m.street}`.toUpperCase(), homes = Object.groupBy(all, home);
+    return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, coordinator: !!m.coordinator,
+      gpsDistance: m.gps_distance, gpsAccuracy: m.gps_accuracy, gpsAt: m.gps_at, created: m.created, sameAddress: homes[home(m)].filter(o => o.id !== m.id).map(o => `${o.first} ${o.last}`) }));
+  }],
+  ['POST', '/api/coordinator/members/:id/:action', COORDINATOR, async ({ w, u, p }) => {
+    const password = p.action === 'password' ? randomWord(10) : null, pass = password && await hashPassword(password), m = w.user(p.id);
+    if (!m || m.area !== u.area) throw notFound();
+    if (m.id === u.id) throw new Fail('You cannot change your own membership here.');
+    const actions = {
+      // Someone rejected before the GPS check still has to pass it.
+      approve: [['pending', 'rejected'], m.gps_at ? "status='active'" : "status='unverified'"],
+      reject: [['pending', 'unverified'], "status='rejected'"],
+      suspend: [['active'], "status='suspended', coordinator=0"],
+      reinstate: [['suspended'], "status='active'"],
+      promote: [['active'], 'coordinator=1'],
+      demote: [['active'], 'coordinator=0'],
+      password: [[m.status], '']
+    };
+    const [from, change] = Object.hasOwn(actions, p.action) ? actions[p.action] : [[]];
+    if (!from.includes(m.status)) throw new Fail('That is not possible for this member right now. Reload and try again.', 409);
+    if (pass) {
+      w.all('UPDATE users SET pass=?, stamp=? WHERE id=?', pass, randomHex(12), m.id);
+      w.all('DELETE FROM tries WHERE name=?', `login ${m.phone}`);
+    } else w.all(`UPDATE users SET ${change} WHERE id=?`, m.id);
+    if (p.action === 'suspend') {
+      w.all('DELETE FROM bookings WHERE user_id=? AND start>?', m.id, now());
+      w.endPatrol(m.id);
+      w.sendArea(u.area, 'bookings');
+    }
+    w.send([m.id], 'me');
+    if (pass || p.action === 'suspend') w.disconnect(m.id);
+    return { password };
+  }],
+
+  // ---------------------------------------------------------------- page the security company opens from WhatsApp (no sign-in, unguessable link, 30 days)
+  ['GET', '/i/:token', OPEN, ({ w, p }) => {
+    const i = findReport(w, p.token);
+    return reportPage(i, i && { by: short(w.user(i.user_id)), area: areas.get(i.area), photos: w.all('SELECT id FROM photos WHERE token=? ORDER BY created', i.token).map(x => x.id) });
+  }],
+  ['GET', '/i/:token/:photo', OPEN, ({ w, p }) => {
+    const photo = findReport(w, p.token) && w.one('SELECT p.type, d.data FROM photos p JOIN photo_data d ON d.id=p.id WHERE p.id=? AND p.token=?', p.photo, p.token);
+    if (!photo) throw notFound();
+    return new Response(photo.data, { headers: { 'Content-Type': photo.type, 'Cache-Control': 'private, max-age=86400', 'X-Robots-Tag': 'noindex' } });
+  }]
+].map(([method, path, who, run, limit]) => ({ method, who, run, limit, path: new RegExp(`^${path.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`) }));
+
+const LIMITED = 'Too many tries. Wait a minute and try again.';
+function limitMember(w, user) {
+  const minute = Math.floor(now() / 60);
+  if (w.minute !== minute) { w.minute = minute; w.recent.clear(); }
+  const n = (w.recent.get(user) ?? 0) + 1;
+  w.recent.set(user, n);
+  if (n > 30) throw new Fail(LIMITED, 429);
+}
+
+export async function handle(w, request) {
+  const url = new URL(request.url), method = request.method === 'HEAD' ? 'GET' : request.method;
+  const route = routes.find(r => r.method === method && r.path.test(url.pathname));
+  if (!route) throw notFound();
+  if (route.limit === 'auth' && w.addTry(`auth ${request.headers.get('CF-Connecting-IP') ?? ''}`, 60) > 20) throw new Fail(LIMITED, 429);
+  const json = method === 'POST' && (request.headers.get('Content-Type') ?? '').startsWith('application/json');
+  if (json && !(Number(request.headers.get('Content-Length') ?? NaN) <= 65536)) throw new Fail('That is too much text.', 413);
+  // Read the body before looking up the member, so nothing can change in between.
+  const b = (json && await request.json().catch(() => null)) || {};
+  const u = route.who && await member(w, request, route.who);
+  if (route.limit === 'user') limitMember(w, u.id);
+  const result = await route.run({ w, u, b, url, request, p: route.path.exec(url.pathname).groups ?? {} });
+  return result instanceof Response ? result : Response.json(result);
+}

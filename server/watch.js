@@ -1,0 +1,261 @@
+// The watch itself: database, who is on duty right now, live positions, radio and calls.
+import { DurableObject } from 'cloudflare:workers';
+import { areas } from './areas.js';
+import { handle, member } from './api.js';
+import { Fail, DAY, now, randomHex, short, validFix } from './util.js';
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS users(
+    id TEXT PRIMARY KEY, area TEXT NOT NULL, first TEXT NOT NULL, last TEXT NOT NULL, phone TEXT NOT NULL UNIQUE, pass TEXT NOT NULL, stamp TEXT NOT NULL,
+    house TEXT NOT NULL, street TEXT NOT NULL, street_listed INTEGER NOT NULL, status TEXT NOT NULL, coordinator INTEGER NOT NULL DEFAULT 0,
+    gps_distance REAL, gps_accuracy REAL, gps_at INTEGER, created INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS members(user_id TEXT NOT NULL, section_id TEXT NOT NULL, PRIMARY KEY(user_id, section_id));
+  CREATE INDEX IF NOT EXISTS ix_members_section ON members(section_id);
+  CREATE TABLE IF NOT EXISTS bookings(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, section_id TEXT NOT NULL, start INTEGER NOT NULL, UNIQUE(user_id, start));
+  CREATE INDEX IF NOT EXISTS ix_bookings_section ON bookings(section_id, start);
+  CREATE INDEX IF NOT EXISTS ix_bookings_start ON bookings(start);
+  CREATE TABLE IF NOT EXISTS patrols(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, section_id TEXT NOT NULL,
+    started INTEGER NOT NULL, ends INTEGER NOT NULL, ended INTEGER, note TEXT, streets_walked INTEGER, streets_total INTEGER, visited TEXT NOT NULL DEFAULT '[]');
+  CREATE INDEX IF NOT EXISTS ix_patrols_section ON patrols(section_id, started);
+  CREATE INDEX IF NOT EXISTS ix_patrols_user ON patrols(user_id, started);
+  CREATE TABLE IF NOT EXISTS walked(street_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS incidents(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE, area TEXT NOT NULL, section_id TEXT, user_id TEXT NOT NULL,
+    type TEXT NOT NULL, text TEXT NOT NULL, people TEXT, vehicle TEXT, direction TEXT, in_progress INTEGER NOT NULL, weapons INTEGER NOT NULL,
+    lat REAL, lon REAL, accuracy REAL, created INTEGER NOT NULL, closed INTEGER, outcome TEXT);
+  CREATE INDEX IF NOT EXISTS ix_incidents_area ON incidents(area, created);
+  CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY, token TEXT NOT NULL, user_id TEXT NOT NULL, type TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS ix_photos_token ON photos(token);
+  CREATE TABLE IF NOT EXISTS photo_data(id TEXT PRIMARY KEY, data BLOB NOT NULL);
+  CREATE TABLE IF NOT EXISTS tries(name TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);`;
+
+export class Watch extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(SCHEMA);
+    this.secret = this.one("SELECT value FROM settings WHERE name='secret'")?.value;
+    if (!this.secret) this.all("INSERT INTO settings(name,value) VALUES('secret',?)", this.secret = randomHex(32));
+
+    /** user id -> { patrol, area, name, position, visited }. Positions live here only: never stored, gone when the patrol ends. */
+    this.duty = new Map();
+    for (const p of this.all('SELECT * FROM patrols WHERE ended IS NULL')) {
+      const u = this.user(p.user_id);
+      if (u) this.duty.set(u.id, { patrol: p, area: u.area, name: short(u), position: null, visited: new Set(JSON.parse(p.visited)) });
+    }
+    this.floor = new Map(); // radio channel -> { user, since, last }
+    this.calls = new Map(); // user id -> call; both parties point at the same one
+    this.recent = new Map(); // per-member request counts for this minute
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  // ---------------------------------------------------------------- database
+  all(query, ...values) { return this.sql.exec(query, ...values).toArray(); }
+  one(query, ...values) { return this.all(query, ...values)[0] ?? null; }
+  user(id) { return this.one('SELECT * FROM users WHERE id=?', id); }
+
+  /** Counts tries in a time window. These survive restarts, so waiting for the server to sleep does not reset them. */
+  tries(name) { const t = this.one('SELECT * FROM tries WHERE name=?', name); return t && t.until > now() ? t.count : 0; }
+  addTry(name, seconds, extend = false) {
+    const count = this.tries(name) + 1, until = now() + seconds;
+    if (count === 1) this.all('DELETE FROM tries WHERE until<?', now());
+    this.all(`INSERT INTO tries(name,count,until) VALUES(?,?,?) ON CONFLICT(name) DO UPDATE SET count=excluded.count${count === 1 || extend ? ', until=excluded.until' : ''}`, name, count, until);
+    return count;
+  }
+
+  // ---------------------------------------------------------------- requests and connections
+  async fetch(request) {
+    try {
+      if (new URL(request.url).pathname === '/hub') return await this.connect(request);
+      return await handle(this, request);
+    } catch (e) {
+      if (e instanceof Fail) return Response.json({ error: e.message }, { status: e.status });
+      console.error(e.stack ?? e);
+      return Response.json({ error: 'Something went wrong on the server. Please try again.' }, { status: 500 });
+    }
+  }
+
+  async connect(request) {
+    if (request.headers.get('Upgrade') !== 'websocket') throw new Fail('Expected a live connection.', 426);
+    const u = await member(this, request), [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, [u.id]);
+    server.serializeAttachment({ user: u.id, area: u.area, at: Date.now() });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  sockets(user) { return this.ctx.getWebSockets(user).filter(s => s.readyState === WebSocket.OPEN); }
+  /** A phone that lost signal does not say goodbye, so also check that it answered recently. */
+  connected(user) { return this.sockets(user).some(s => Date.now() - Math.max(s.deserializeAttachment().at, this.ctx.getWebSocketAutoResponseTimestamp(s)?.getTime() ?? 0) < 75000); }
+  /** Ends every live connection of a member, for example after a password change. */
+  disconnect(user) { for (const s of this.sockets(user)) s.close(4001, 'signed out'); }
+
+  send(users, ...message) {
+    const data = JSON.stringify(message);
+    for (const user of new Set(users)) for (const s of this.sockets(user)) try { s.send(data); } catch { /* closing */ }
+  }
+  sendArea(area, ...message) {
+    const data = JSON.stringify(message);
+    for (const s of this.ctx.getWebSockets()) if (s.readyState === WebSocket.OPEN && s.deserializeAttachment().area === area) try { s.send(data); } catch { /* closing */ }
+  }
+  sectionMembers(section) { return this.all("SELECT u.id FROM members m JOIN users u ON u.id=m.user_id WHERE m.section_id=? AND u.status='active'", section).map(u => u.id); }
+
+  webSocketMessage(socket, data) {
+    if (typeof data !== 'string' || data.length > 9000) return;
+    let m; try { m = JSON.parse(data); } catch { return; }
+    if (!Array.isArray(m)) return;
+    const [id, method, a, b, c] = m, { user } = socket.deserializeAttachment(), channel = a === 'all' ? 'all' : 'section';
+    let result = null;
+    switch (method) {
+      case 'Move': result = validFix({ lat: a, lon: b, accuracy: c }) ? this.move(user, a, b, c) : null; break;
+      case 'Talk': result = this.talk(user, channel); break;
+      case 'Audio': if (typeof b === 'string') this.audio(user, channel, b); break;
+      case 'StopTalking': this.stopTalking(user, channel); break;
+      case 'Dial': result = this.dial(user, String(a)); break;
+      case 'Answer': this.answer(user); break;
+      case 'HangUp': this.hangUp(user, 'ended'); break;
+      case 'CallAudio': if (typeof a === 'string') this.callAudio(user, a); break;
+    }
+    if (id) socket.send(JSON.stringify(['reply', id, result]));
+  }
+  webSocketClose(socket) { this.gone(socket); }
+  webSocketError(socket) { this.gone(socket); }
+  gone(socket) {
+    const { user } = socket.deserializeAttachment();
+    try { socket.close(1000); } catch { /* already closed */ }
+    if (!this.sockets(user).some(s => s !== socket)) this.hangUp(user, 'connection lost');
+  }
+
+  // ---------------------------------------------------------------- patrols
+  onDuty(user) { const d = this.duty.get(user); return d && d.patrol.ends > now() ? d : null; }
+  patrolling(area) { return [...this.duty.values()].filter(d => d.area === area && d.patrol.ends > now()); }
+  coverage(d) { return areas.get(d.area).coverage(d.patrol.section_id, d.visited); }
+
+  startPatrol(u, section, ends) {
+    this.endPatrol(u.id); // one that ran out a moment ago and has not been tidied up yet
+    const patrol = this.one('INSERT INTO patrols(user_id,section_id,started,ends) VALUES(?,?,?,?) RETURNING *', u.id, section, now(), ends);
+    this.duty.set(u.id, { patrol, area: u.area, name: short(u), position: null, visited: new Set() });
+    this.schedule();
+    this.sendArea(u.area, 'duty');
+  }
+  setEnds(user, ends) {
+    const { patrol } = this.duty.get(user);
+    patrol.ends = ends;
+    this.all('UPDATE patrols SET ends=? WHERE id=?', ends, patrol.id);
+    this.schedule();
+  }
+  endPatrol(user, note = null) {
+    const d = this.duty.get(user);
+    if (!d) return;
+    this.duty.delete(user);
+    const p = d.patrol, ended = Math.min(now(), p.ends), streets = Object.entries(this.coverage(d)), walked = streets.filter(([, percent]) => percent >= 60);
+    this.all("UPDATE patrols SET ended=?, note=?, streets_walked=?, streets_total=?, visited='[]' WHERE id=?", ended, note, walked.length, streets.length, p.id);
+    for (const [street] of walked) this.all('INSERT INTO walked(street_id,at) VALUES(?,?) ON CONFLICT(street_id) DO UPDATE SET at=excluded.at', street, ended);
+    this.hangUp(user, 'ended');
+    for (const [key, f] of [...this.floor]) if (f.user === user) this.release(user, key);
+    this.schedule();
+    this.sendArea(d.area, 'duty');
+  }
+
+  /** Shows a patroller's position to members of the same section and notes the streets passed. Ignored when off duty. */
+  move(user, lat, lon, accuracy) {
+    const d = this.onDuty(user);
+    if (!d) return null;
+    const area = areas.get(d.area), section = d.patrol.section_id;
+    d.position = { lat, lon, accuracy, at: now() };
+    if (accuracy <= 60) {
+      const [x, y] = area.xy(lat, lon), before = d.visited.size;
+      area.samples(section).forEach((s, i) => { if ((s.x - x) ** 2 + (s.y - y) ** 2 < 35 * 35) d.visited.add(i); });
+      if (d.visited.size !== before) this.all('UPDATE patrols SET visited=? WHERE id=?', JSON.stringify([...d.visited]), d.patrol.id);
+    }
+    this.send(this.sectionMembers(section), 'position', user, d.name, section, d.position);
+    this.keepAwake();
+    return this.coverage(d);
+  }
+
+  // ---------------------------------------------------------------- radio: one person talks at a time
+  channelKey(d, channel) { return channel === 'all' ? `${d.area}:all` : d.patrol.section_id; }
+  listeners(key) { return [...this.duty.values()].filter(d => d.patrol.ends > now() && (key === `${d.area}:all` || key === d.patrol.section_id)).map(d => d.patrol.user_id); }
+
+  talk(user, channel) {
+    const d = this.onDuty(user);
+    if (!d) return 'Check in for your shift to use the radio.';
+    const key = this.channelKey(d, channel), f = this.floor.get(key), t = now();
+    if (f && f.user !== user && t - f.last <= 3 && t - f.since < 60) return 'Someone else is talking.';
+    this.floor.set(key, { user, since: t, last: t });
+    this.send(this.listeners(key), 'floor', channel, user, d.name);
+    this.keepAwake();
+    return null;
+  }
+  audio(user, channel, data) {
+    const d = this.onDuty(user), key = d && this.channelKey(d, channel), f = d && this.floor.get(key);
+    if (f?.user !== user || now() - f.since >= 60) return;
+    f.last = now();
+    this.send(this.listeners(key).filter(u => u !== user), 'audio', channel, user, data);
+  }
+  stopTalking(user, channel) { const d = this.onDuty(user); if (d) this.release(user, this.channelKey(d, channel)); }
+  release(user, key) {
+    if (this.floor.get(key)?.user !== user) return;
+    this.floor.delete(key);
+    this.send([...this.listeners(key), user], 'floor', key.endsWith(':all') ? 'all' : 'section', null, null);
+  }
+
+  // ---------------------------------------------------------------- one-to-one calls between people on duty
+  dial(user, to) {
+    const me = this.onDuty(user), other = this.onDuty(to);
+    if (!me) return 'Check in for your shift to make calls.';
+    if (user === to || other?.area !== me.area) return 'That person is no longer on duty.';
+    if (!this.connected(to)) return `${other.name} is not connected right now.`;
+    if (this.calls.has(user)) return 'You are already in a call.';
+    if (this.calls.has(to)) return `${other.name} is on another call.`;
+    const call = { from: user, to, answered: false, started: now() };
+    this.calls.set(user, call).set(to, call);
+    this.send([to], 'call', 'incoming', user, me.name);
+    this.send([user], 'call', 'ringing', to, other.name);
+    this.keepAwake();
+    return null;
+  }
+  answer(user) {
+    const call = this.calls.get(user);
+    if (!call || call.to !== user || call.answered) return;
+    call.answered = true;
+    this.send([call.to], 'call', 'connected', call.from, this.duty.get(call.from)?.name);
+    this.send([call.from], 'call', 'connected', call.to, this.duty.get(call.to)?.name);
+  }
+  hangUp(user, reason) {
+    const call = this.calls.get(user);
+    if (!call) return;
+    this.calls.delete(call.from); this.calls.delete(call.to);
+    this.send([call.from, call.to], 'call', 'ended', null, reason);
+  }
+  callAudio(user, data) {
+    const call = this.calls.get(user);
+    if (call?.answered) this.send([user === call.from ? call.to : call.from], 'callAudio', data);
+  }
+
+  // ---------------------------------------------------------------- clean-up
+  /** A running timer stops Cloudflare from putting the server to sleep, which would drop positions, calls and radio turns. */
+  keepAwake() { this.timer ??= setInterval(() => this.tick(), 3000); }
+  tick() {
+    const t = now();
+    for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
+    for (const c of new Set(this.calls.values())) if (!c.answered && t - c.started > 40) this.hangUp(c.from, 'no answer');
+    for (const [key, f] of [...this.floor]) if (t - f.last > 3 || t - f.since >= 60) this.release(f.user, key);
+    if (!this.calls.size && !this.floor.size && ![...this.duty.values()].some(d => d.position)) { clearInterval(this.timer); this.timer = undefined; }
+  }
+
+  /** Wakes the server when the next patrol runs out or a photo without a report is a day old, even if nobody is connected. */
+  schedule() {
+    const orphan = this.one('SELECT MIN(created) t FROM photos WHERE token NOT IN (SELECT token FROM incidents)').t;
+    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity);
+    if (next < Infinity) this.ctx.storage.setAlarm(Math.max(next, now()) * 1000 + 1000); else this.ctx.storage.deleteAlarm();
+  }
+  alarm() {
+    const t = now();
+    for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
+    for (const { id } of this.all('SELECT id FROM photos WHERE created<=? AND token NOT IN (SELECT token FROM incidents)', t - DAY)) this.deletePhoto(id);
+    this.schedule();
+  }
+  deletePhoto(id) { this.all('DELETE FROM photo_data WHERE id=?', id); this.all('DELETE FROM photos WHERE id=?', id); }
+}

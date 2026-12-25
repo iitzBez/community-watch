@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Community Watch</title>
+  <meta name="description" content="Book patrols, walk your section and report incidents in your neighbourhood.">
+  <meta name="theme-color" content="#f5f3fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15121f" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="preload" href="/fonts/overpass.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/css/app.css">
+  <script src="/vendor/leaflet/leaflet.js" defer></script>
+  <script src="/js/app.js" type="module"></script>
+</head>
+<body>
+  <div id="testbar" hidden></div>
+  <div id="alerts" aria-live="assertive"></div>
+  <div id="gate"></div>
+  <div id="shell" hidden>
+    <div id="map" aria-label="Map of the watch area"></div>
+    <main id="view"></main>
+    <nav id="nav" aria-label="Main"></nav>
+  </div>
+  <div id="report" hidden></div>
+  <div id="call" hidden></div>
+  <dialog id="dialog"></dialog>
+  <noscript>This app needs JavaScript.</noscript>
+</body>
+</html>
