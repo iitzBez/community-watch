@@ -6,6 +6,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
+if (args is ["--halve", var halveFile, ..]) return Halve.Run(halveFile, args.Length > 2 ? double.Parse(args[2]) : 1500);
 if (args.Length < 5) { Console.Error.WriteLine("Usage: <osmRelationId> <areaId> <name> <city> <output.json> [dump.json]"); return 1; }
 const int MinStreets = 4, MaxStreets = 8;
 const double LongStreet = 1150, PartLength = 800, TargetLength = 4200;

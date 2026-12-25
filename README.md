@@ -67,7 +67,13 @@ Find the boundary on openstreetmap.org and note its relation number, then:
 dotnet run -c Release --project tools\AreaBuilder -- 3598529 w42 "Monument Park (Ward 42)" Pretoria areas\w42.json
 ```
 
-Use a new id, name and file for each area, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Section names come from the nearest suburb and can be edited in the file. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
+Use a new id, name and file for each area, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Then halve them, so older people and children can manage the walk (about 2 km each):
+
+```powershell
+dotnet run -c Release --project tools\AreaBuilder -- --halve areas\w42.json
+```
+
+Halving keeps the old section ids, so it is also safe for an area in use, but run it only once. Section names come from the nearest suburb and can be edited in the file. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
 
 ## Before real members join
 

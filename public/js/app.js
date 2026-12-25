@@ -184,7 +184,7 @@ const views = {
     if (s) return html`${top}<section class="card"><h1>Next shift in ${left(s.start)}</h1><p>${tag(s.section)} ${section(s.section).name}<br>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</p>
       <button class="primary big" data-act="pick" data-id="${s.section}">Show my section</button></section>`;
     return html`${top}<section class="card"><h1>${S.me.sections.length ? 'No shifts booked' : 'Choose a section to walk'}</h1>
-      <p>${S.me.sections.length ? 'Pick an hour that suits you.' : `Tap a number on the map. ${S.area.name} has ${S.area.sections.length} sections of 4 to 8 streets each.`}</p>
+      <p>${S.me.sections.length ? 'Pick an hour that suits you.' : `Tap a number on the map. ${S.area.name} has ${S.area.sections.length} sections, each about 2 km on foot.`}</p>
       ${S.me.sections.length > 0 && html`<button class="primary big" data-go="shifts">Book a shift</button>`}</section>`;
   },
 
