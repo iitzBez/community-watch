@@ -33,14 +33,14 @@ export async function enter() {
   if (joined) return draw();
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
-  if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) S.section = old.section; if (section(old.shift)) ui.section = old.shift; }
+  if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; }
   visited(); if (S.view !== 'map') load(S.view);
   draw();
   initMap(pickSection);
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
-  zoomTo(S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
+  zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
 }
 
@@ -152,7 +152,7 @@ const streetNames = id => streetsOf(id).map(streetName).sort().join(', ');
 
 function drawNav() {
   const open = S.incidents.filter(i => !i.closed).length;
-  const item = (id, label, extra) => html`<button data-go="${id}" ${S.view === id || id === 'shifts' && S.view === 'sections' ? html`aria-current="page"` : ''}>${icon(id)}<span>${label}</span>${extra}</button>`;
+  const item = (id, label, extra) => html`<button data-go="${id}" ${(S.view === 'sections' || S.choosing ? 'shifts' : S.view) === id ? html`aria-current="page"` : ''}>${icon(id)}<span>${label}</span>${extra}</button>`;
   $('#nav').innerHTML = html`${item('map', 'Map')}${item('shifts', 'Shifts')}
     <button data-act="report" class="report">${icon('report')}<span>Report</span></button>
     ${item('radio', 'Radio', radio.speaker && html`<i class="dot live"></i>`)}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
@@ -181,6 +181,7 @@ function patchRadio() {
 const views = {
   // ------------------------------------------------------------ map
   map() {
+    if (S.choosing) return chooseCard(S.section);
     const top = html`<button class="iconbtn account" data-go="profile" aria-label="Your profile">${icon('user')}</button>`;
     if (S.section && S.section !== S.duty.me?.section) return html`${top}${sectionCard(S.section)}`;
     if (S.duty.me) return html`${top}${patrolCard()}`;
@@ -288,6 +289,15 @@ const views = {
   }
 };
 
+/** Shown over the map while choosing a section to book, so members can see where they would walk. */
+function chooseCard(id) {
+  const s = section(id);
+  return html`<section class="card"><header>${tag(id)}<h1>${s.name}</h1></header>
+    <p>The highlighted streets are your walk, ${(s.length / 1000).toFixed(1)} km. Tap another number to compare.</p>
+    <details><summary>Street names</summary><p>${streetNames(id)}</p></details>
+    <button class="primary big" data-act="confirm">Choose this section</button><button class="quiet big" data-act="another">Back to the list</button></section>`;
+}
+
 function sectionCard(id) {
   const s = section(id), st = S.stats[id] ?? {}, log = ui.log[id];
   if (st.mine && !log) loadLog(id);
@@ -315,8 +325,8 @@ const radioStatus = () => radio.talking ? 'Let go when you are done.' : radio.sp
 // Every screen gets a browser history entry, so the phone's Back button and swipe step through them.
 let chosen = null; // the section picked in the list, applied on the way back to Shifts
 let here = null, leaving = false, guarded = !!history.state?.guarded, quitting = null;
-const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, guarded });
-const key = p => p.report ? 'report' : p.view === 'map' ? `map ${p.section}` : p.view;
+const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, choosing: !!S.choosing, guarded });
+const key = p => p.report ? 'report' : p.choosing ? 'choosing' : p.view === 'map' ? `map ${p.section}` : p.view;
 /** Call after changing screen. A new screen becomes a step to go back from; the same screen is only updated. */
 function visited(p = place()) {
   if (quitting) { stopQuitting(); history.pushState(here, ''); }
@@ -349,14 +359,15 @@ addEventListener('popstate', async e => {
   leaving = false;
   const wasReport = here.report;
   if (wasReport) closeReport();
-  if (chosen && p.view === 'shifts') { p.shift = chosen; history.replaceState(p, ''); }
+  if (chosen && p.view === 'shifts') { p.shift = chosen; p.section = null; history.replaceState(p, ''); }
   chosen = null;
   if (p.report) { p.report = false; history.replaceState(p, ''); } // going forward to a report that is already closed
   here = p;
-  if (wasReport && p.view === S.view) return draw();
-  S.view = p.view; S.section = p.section; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
+  if (wasReport && key(p) === key(place())) return draw();
+  S.view = p.view; S.section = p.section; S.choosing = p.choosing; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
   load(p.view);
-  if (p.view === 'map') { drawMap(); refreshSize(); if (p.section) zoomTo(p.section); }
+  drawMap();
+  if (p.view === 'map') { refreshSize(); if (p.section) zoomTo(p.section); }
   view.scrollTop = p.scroll ?? 0;
 });
 
@@ -368,12 +379,14 @@ function load(v) {
 }
 function go(v) {
   here.scroll = view.scrollTop;
+  if (S.choosing) { S.choosing = false; S.section = null; drawMap(); }
   S.view = v; view.scrollTop = 0;
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited();
 }
 const loadMembers = async () => { ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
 function pickSection(id) {
+  if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
   here.scroll = view.scrollTop;
   S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id);
   visited();
@@ -392,7 +405,10 @@ const actions = {
     if (!await ask({ title: `Leave ${s.name}?`, text: 'Your upcoming shifts in this section are cancelled.', ok: 'Leave section', danger: true })) return;
     await api(`/sections/${s.id}/leave`, {}); await loadBookings();
   },
-  choose: b => { chosen = b.dataset.id; here.from === 'shifts' ? history.back() : (S.section = ui.section = chosen, chosen = null, go('shifts')); },
+  // From the list to the map, and from there back to Shifts with the section filled in.
+  choose: b => { S.choosing = true; pickSection(b.dataset.id); refreshSize(); zoomTo(S.section); },
+  confirm: () => { chosen = S.section; if (here.from === 'sections') history.go(-2); else { ui.section = chosen; chosen = null; go('shifts'); } },
+  another: () => history.back(),
   day: async b => { ui.date = b.dataset.date; ui.slots = null; ui.picked.clear(); visited(); draw(); await loadSlots(); draw(); },
   slot: b => { const t = +b.dataset.start; ui.picked.has(t) ? ui.picked.delete(t) : ui.picked.add(t); draw(); },
   book: async () => {

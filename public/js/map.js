@@ -2,7 +2,7 @@
 import { S, $, html, section, streetsOf, now, ago } from './core.js';
 
 const L = window.L;
-let map, onPick, streets = [], badges = {}, people = {}, pins = [], me, colours = {};
+let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], me, colours = {};
 // Neighbouring sections never share a colour.
 const palette = ['#6b4bb8', '#0f7f86', '#b0561c', '#2f62b5', '#a03a77', '#4f7a22'];
 
@@ -59,13 +59,20 @@ export function drawMap() {
   for (const { s, line } of streets) {
     const on = s.section === chosen, mine = S.stats[s.section]?.mine;
     const walked = on && S.duty.me?.section === s.section && (S.duty.coverage?.[s.id] ?? 0) >= 60;
-    line.setStyle({ color: colours[s.section], weight: on ? 7 : mine ? 5 : 4, opacity: walked ? .3 : on ? 1 : chosen ? .35 : .75 });
+    line.setStyle({ color: colours[s.section], weight: on ? 7 : mine ? 5 : 4, opacity: walked ? .3 : on ? 1 : S.choosing ? .2 : chosen ? .35 : .75 });
   }
   for (const s of S.area.sections) {
     const el = badges[s.id].getElement(), st = S.stats[s.id];
     el.innerHTML = `<b style="background:${colours[s.id]}">${s.number}</b>`;
     el.classList.toggle('duty', !!st?.onDuty);
     el.classList.toggle('dim', !!chosen && s.id !== chosen);
+  }
+  // A white edge makes the section stand out while someone decides whether to walk it.
+  edge?.remove(); edge = null;
+  if (S.choosing) {
+    const own = streets.filter(x => x.s.section === chosen);
+    edge = L.polyline(own.flatMap(x => x.s.lines), { color: '#fff', weight: 13, opacity: .95, interactive: false }).addTo(map);
+    own.forEach(x => x.line.bringToFront());
   }
   const seen = new Set();
   for (const p of S.duty.positions) {

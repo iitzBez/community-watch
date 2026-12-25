@@ -116,6 +116,7 @@ body:not([data-view=map]) #view > :is(h1, .offline) { margin-right: 164px; min-h
 #map .leaflet-top.leaflet-right { top: calc(74px + env(safe-area-inset-top)); }
 .card { background: var(--panel); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); overflow: auto; min-height: 0; }
 .card p:last-child { margin-bottom: 0; }
+.card > header + p { margin-top: 8px; }
 .card.onduty { background: var(--lime); color: var(--on-lime); }
 .onduty summary, .onduty .small { color: inherit; }
 .offline { background: var(--ink); color: var(--bg); padding: 10px 14px 8px; border-radius: 10px; font-weight: 600; }
