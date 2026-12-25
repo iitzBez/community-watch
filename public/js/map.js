@@ -1,8 +1,8 @@
 // The big map: boundary, sections, patrollers and open incidents.
-import { S, $, html, section, streetsOf, now, ago } from './core.js';
+import { S, $, html, icon, section, streetsOf, now, ago } from './core.js';
 
 const L = window.L;
-let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], me, colours = {};
+let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], me, around, colours = {};
 // Neighbouring sections never share a colour.
 const palette = ['#6b4bb8', '#0f7f86', '#b0561c', '#2f62b5', '#a03a77', '#4f7a22'];
 
@@ -24,13 +24,22 @@ function assignColours() {
 }
 export const colour = id => colours[id];
 
-export function initMap(pick) {
+export function initMap(pick, onLocate) {
   onPick = pick;
   if (map) return;
   assignColours();
   map = L.map('map', { zoomControl: false, attributionControl: false, renderer: L.canvas({ tolerance: 8 }) });
   L.control.attribution({ position: 'topright', prefix: false }).addTo(map); // the card covers the bottom of the map
   L.control.zoom({ position: 'topright' }).addTo(map);
+  const here = L.control({ position: 'topright' });
+  here.onAdd = () => {
+    const box = L.DomUtil.create('div', 'leaflet-bar here');
+    box.innerHTML = html`<button type="button" title="Show where I am" aria-label="Show where I am">${icon('locate')}</button>`;
+    L.DomEvent.disableClickPropagation(box); // a tap on the button must not also choose a section
+    box.firstChild.onclick = () => onLocate(box.firstChild);
+    return box;
+  };
+  here.addTo(map);
   tiles(map);
   const outline = S.area.boundary.map(r => L.polygon(r, { color: '#6b4bb8', weight: 2, dashArray: '2 7', fill: false, interactive: false }).addTo(map));
   for (const s of S.area.streets) {
@@ -92,7 +101,10 @@ export function drawMap() {
 
 export function showMe(fix) {
   if (!map) return;
-  if (!fix) { me?.remove(); me = null; return; }
+  if (!fix) { me?.remove(); around?.remove(); me = around = null; return; }
+  // The circle shows how sure the phone is: the member is somewhere inside it.
+  around ??= L.circle([fix.lat, fix.lon], { radius: fix.accuracy, color: '#2f7bff', weight: 1, opacity: .6, fillOpacity: .12, interactive: false }).addTo(map);
+  around.setLatLng([fix.lat, fix.lon]).setRadius(fix.accuracy);
   me ??= L.marker([fix.lat, fix.lon], { icon: L.divIcon({ className: 'walker me', iconSize: [20, 20] }), zIndexOffset: 900 }).addTo(map);
   me.setLatLng([fix.lat, fix.lon]);
 }
@@ -103,5 +115,7 @@ export function zoomTo(id) {
   if (!map || !section(id)) return;
   map.fitBounds(L.latLngBounds(streetsOf(id).flatMap(s => s.lines.flat())), { ...padding(), maxZoom: 17 });
 }
+/** Centres on a point in the part of the map that is not covered. */
+export const centreOn = ({ lat, lon }) => map?.fitBounds([[lat, lon], [lat, lon]], { ...padding(), maxZoom: Math.max(17, map.getZoom()) });
 export const flyTo = (lat, lon) => map?.setView([lat, lon], 17);
 export const refreshSize = () => map?.invalidateSize();

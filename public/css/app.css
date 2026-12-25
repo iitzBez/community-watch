@@ -190,6 +190,10 @@ dialog::backdrop { background: #0f0c18a0; } dialog h2 { margin-top: 0; font-size
 
 /* ---- map markers */
 .leaflet-container { font: inherit; }
+.here button { display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: 2px; background: #fff; color: #1d4fb8; cursor: pointer; }
+.here svg { width: 26px; height: 26px; }
+.here button:disabled { opacity: 1; } .here button:disabled svg { animation: looking 1s ease-in-out infinite alternate; }
+@keyframes looking { to { opacity: .25; } }
 .badge b { display: grid; place-items: center; width: 28px; height: 28px; padding-top: 2px; border-radius: 8px; color: #fff; font: 800 .85rem Overpass, sans-serif; border: 2px solid #fff; box-shadow: 0 1px 4px #0006; }
 .badge.duty b { box-shadow: 0 0 0 4px var(--lime), 0 1px 6px #000a; } .badge.dim { opacity: .55; }
 .walker { border-radius: 50%; background: var(--lime); border: 3px solid var(--on-lime); box-shadow: 0 0 0 2px #fff; }

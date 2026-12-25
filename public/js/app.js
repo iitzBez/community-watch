@@ -1,6 +1,6 @@
 import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural, securityPhone } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
-import { initMap, drawMap, showMe, zoomTo, flyTo, refreshSize, colour } from './map.js';
+import { initMap, drawMap, showMe, centreOn, zoomTo, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
@@ -36,7 +36,7 @@ export async function enter() {
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; }
   visited(); if (S.view !== 'map') load(S.view);
   draw();
-  initMap(pickSection);
+  initMap(pickSection, locate);
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
@@ -106,12 +106,33 @@ const shiftSection = () => ui.section ??= S.section ?? S.me.sections[0] ?? S.are
 // ================================================================ patrol: live location while on duty only
 function following(on) {
   if (on && !stopFollowing) {
+    stopLooking?.();
     stopFollowing = follow(sendFix, m => toast(m, 'bad'));
     navigator.wakeLock?.request('screen').then(l => wakeLock = l).catch(() => {});
   } else if (!on && stopFollowing) {
     stopFollowing(); stopFollowing = null; showMe(null); wakeLock?.release().catch(() => {}); wakeLock = null;
   }
 }
+let stopLooking; // set while the map shows this member's position outside a patrol
+/** The location button: centres the map on this phone. The dot then keeps moving along for two minutes. Off duty nothing is sent to the server. */
+const locate = button => busy(button, async () => {
+  const recent = lastFix(20);
+  if (recent) { showMe(recent); centreOn(recent); }
+  if (stopFollowing && recent) return;
+  stopLooking?.();
+  await new Promise((resolve, reject) => {
+    if (!navigator.geolocation && pretend.mode === 'real') return reject(new Error('This browser cannot share your location.'));
+    let centred = recent?.accuracy;
+    const stop = follow(f => {
+      showMe(f);
+      if (!centred || centred > 100 && f.accuracy <= 100) { centred = f.accuracy; centreOn(f); } // once more when a rough first position becomes precise
+      resolve();
+    }, message => { if (centred) return; reject(new Error(message)); stopLooking?.(); });
+    const timer = setTimeout(() => stopLooking?.(), 120000);
+    stopLooking = () => { stop(); clearTimeout(timer); stopLooking = null; if (!stopFollowing) showMe(null); resolve(); };
+    if (recent) { showMe(recent); resolve(); }
+  });
+});
 /** Keeps a recent position on this phone while the app is open, so SOS does not have to wait for GPS. Never asks for permission and sends nothing. */
 async function warmLocation() {
   if (document.hidden || stopFollowing || pretend.mode !== 'real' || lastFix(45)) return;
@@ -130,7 +151,7 @@ async function sendFix(f) {
   if (changedStreets) { drawMap(); if (S.view === 'map') draw(); }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) return stopTalking();
+  if (document.hidden) { stopLooking?.(); return stopTalking(); }
   if (stopFollowing) navigator.wakeLock?.request('screen').then(l => wakeLock = l).catch(() => {});
   if (joined) { refreshAll(); warmLocation(); }
 });
