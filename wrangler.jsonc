@@ -9,10 +9,6 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Watch"] }],
   "observability": { "enabled": true },
   "vars": {
-    // Only used for WhatsApp reports while no Telegram group is connected.
-    "SECURITY_NAME": "Bull Security",
-    "SECURITY_WHATSAPP": "+27843066125", // test number, not Bull Security's
-    "SECURITY_NUMBER_IS_TEST": "true",
     "REQUIRE_APPROVAL": "true",
     "MAX_PER_SLOT": "4",
     "BOOKING_DAYS_AHEAD": "14",

@@ -48,9 +48,7 @@ const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
 const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id),
-  ...(u.status === 'active' && !u.temp && contact(w, u)) });
-/** Where reports go: the Telegram group, or WhatsApp for as long as no group is connected. */
-const contact = (w, u) => { const g = telegram.group(w, u.area); return g ? { telegram: g.title } : { security: w.env.SECURITY_WHATSAPP }; };
+  telegram: u.status === 'active' && !u.temp ? telegram.group(w, u.area)?.title ?? null : null }); // where reports go
 const dutyDto = d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
 function goodFix(w, f) {
   if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
@@ -81,7 +79,7 @@ const findReport = (w, token) => TOKEN.test(token) ? w.one('SELECT * FROM incide
 const OPEN = null, ANY = { active: false }, ACTIVE = {}, COORDINATOR = { coordinator: true };
 const routes = [
   ['GET', '/api/config', OPEN, ({ w }) => ({
-    security: { name: w.env.SECURITY_NAME, isTest: w.env.SECURITY_NUMBER_IS_TEST !== 'false' },
+
     setup: setupOpen(w), encrypted: !!w.vault, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
     areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city }))
   })],

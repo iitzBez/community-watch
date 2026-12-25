@@ -1,4 +1,4 @@
-// The page behind the link in the Telegram or WhatsApp message.
+// The page behind the link in the Telegram message.
 import { OFFSET } from './util.js';
 
 // Keep in step with TYPES in public/js/report.js

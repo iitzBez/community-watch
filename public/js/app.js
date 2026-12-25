@@ -1,4 +1,4 @@
-import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural, securityPhone } from './core.js';
+import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, centreOn, zoomTo, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
@@ -286,8 +286,7 @@ const views = {
       <h2>Your sections</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
-        <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li>
-        ${!m.telegram && html`<li><div>${S.config.security.name}${S.config.security.isTest && ' (test number)'}</div><a class="button quiet small" href="tel:${securityPhone()}">Call</a></li>`}</ul>
+        <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
       <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, only with members of that section, and is never stored.</p>
       <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
   },
@@ -315,12 +314,12 @@ const views = {
 /** Where the watch's bot sends reports. Everyone in that group sees them. */
 function telegramCard() {
   const t = ui.telegram, l = ui.link;
-  if (!t.token) return html`<article class="member"><p>Not set up yet. Save the bot's token in Cloudflare as a secret named TELEGRAM_TOKEN, then reload this page. Until then reports open in WhatsApp.</p></article>`;
+  if (!t.token) return html`<article class="member"><p>Not set up yet. Save the bot's token in Cloudflare as a secret named TELEGRAM_TOKEN, then reload this page. Until then reports are only shown in the app.</p></article>`;
   if (l) return html`<article class="member"><p>Open Telegram with one of these buttons and confirm there. Then come back here.</p>
     <div class="stack"><a class="button primary big" href="${l.group}" target="_blank" rel="noopener">Choose a group</a><a class="button quiet big" href="${l.me}" target="_blank" rel="noopener">Send reports only to me</a>
       <button class="primary big" data-act="tgfinish">I have done that</button><button class="quiet big" data-act="tgcancel">Cancel</button></div>
     <details><summary>The bot is already in the group</summary><p>Send this message in the group:</p><p class="text"><code>${l.command}</code></p></details></article>`;
-  return html`<article class="member"><p>${t.title ? html`Reports and SOS alerts go to <b>${t.title}</b>.` : 'No group is connected yet, so reports open in WhatsApp.'}</p>
+  return html`<article class="member"><p>${t.title ? html`Reports and SOS alerts go to <b>${t.title}</b>.` : 'No group is connected yet, so reports are only shown in the app.'}</p>
     ${t.title && html`<p class="hint">Everyone in that chat sees the reports, photos and the reporter's name. An SOS also shows their number.</p>`}
     ${t.problem && html`<p class="warn">The last report did not arrive. ${t.problem}</p>`}
     <div class="row"><button class="${t.title ? 'quiet' : 'primary'} small" data-act="tgstart">${t.title ? 'Choose another group' : 'Connect a group'}</button>${t.title && html`<button class="quiet small" data-act="tgoff">Disconnect</button>`}</div></article>`;
@@ -501,7 +500,7 @@ const actions = {
   tgcancel: () => { ui.link = null; draw(); },
   tgfinish: async () => { ui.telegram = await api('/coordinator/telegram/finish', {}); ui.link = null; await loadMembers(); toast(`Connected. Reports now go to ${ui.telegram.title}.`); },
   tgoff: async () => {
-    const r = await ask({ title: 'Disconnect Telegram?', text: 'Reports open in WhatsApp again, and the member has to press send there.', ok: 'Disconnect', danger: true, fields: myPassword });
+    const r = await ask({ title: 'Disconnect Telegram?', text: 'Reports are then only shown in the app, to watch members.', ok: 'Disconnect', danger: true, fields: myPassword });
     if (r) { await api('/coordinator/telegram/off', r); await loadMembers(); }
   },
   member: async b => {

@@ -48,8 +48,6 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 
 | Setting | Meaning |
 | --- | --- |
-| `SECURITY_WHATSAPP`, `SECURITY_NAME` | Who receives reports. **This is a test number now.** Put Bull Security's number here before real patrols. |
-| `SECURITY_NUMBER_IS_TEST` | Adds "(TEST MESSAGE)" to reports. Set to `"false"` before real patrols. |
 | `REQUIRE_APPROVAL` | A coordinator must approve members after the GPS check. |
 | `HOME_MAX_DISTANCE_METRES` | How close to their street a new member must be (150). |
 | `CHECK_IN_MAX_DISTANCE_METRES` | How close to a street in the booked section a check-in must be (80). |
@@ -63,7 +61,7 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 - **Check-in:** needs a booking for the current hour and a GPS position inside that section.
 - **Live location:** accepted only while checked in, sent only to members of that section, kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
 - **Radio and calls:** only between people who are checked in. Sound passes through the server and is not recorded.
-- **Reports:** the server sends them, with photos and buttons for directions and the full report, to a Telegram group through the watch's bot (`server/telegram.js`). It keeps trying for a day if Telegram does not answer. The token is the Cloudflare secret `TELEGRAM_TOKEN`; a coordinator connects the group under Profile, Manage members. An SOS counts down 5 seconds first, so a wrong tap can be cancelled. While no group is connected, WhatsApp opens with the text typed out instead. Report links work for 30 days.
+- **Reports:** the server sends them, with photos and buttons for directions and the full report, to a Telegram group through the watch's bot (`server/telegram.js`). It keeps trying for a day if Telegram does not answer. The token is the Cloudflare secret `TELEGRAM_TOKEN`; a coordinator connects the group under Profile, Manage members. An SOS counts down 5 seconds first, so a wrong tap can be cancelled. While no group is connected, reports are only shown in the app. Report links work for 30 days.
 
 A GPS position sent by a phone can be faked by someone determined. That is why coordinator approval is on by default.
 
