@@ -147,10 +147,12 @@ function shifts() {
   return out;
 }
 const tag = id => html`<b class="num" style="background:${colour(id)}">${section(id).number}</b>`;
+/** The streets of a section on one line, for recognising it. */
+const streetNames = id => streetsOf(id).map(streetName).sort().join(', ');
 
 function drawNav() {
   const open = S.incidents.filter(i => !i.closed).length;
-  const item = (id, label, extra) => html`<button data-go="${id}" ${S.view === id ? html`aria-current="page"` : ''}>${icon(id)}<span>${label}</span>${extra}</button>`;
+  const item = (id, label, extra) => html`<button data-go="${id}" ${S.view === id || id === 'shifts' && S.view === 'sections' ? html`aria-current="page"` : ''}>${icon(id)}<span>${label}</span>${extra}</button>`;
   $('#nav').innerHTML = html`${item('map', 'Map')}${item('shifts', 'Shifts')}
     <button data-act="report" class="report">${icon('report')}<span>Report</span></button>
     ${item('radio', 'Radio', radio.speaker && html`<i class="dot live"></i>`)}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
@@ -165,7 +167,9 @@ function draw() {
   const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${views[S.view]()}`);
   if (out === drawn || radio.wanted && $('#ptt') && S.view === 'radio' && patchRadio()) return;
   const y = view.scrollTop, open = [...view.querySelectorAll('details')].map(d => d.open);
+  const typed = $('#find')?.value;
   view.innerHTML = drawn = out;
+  if (typed && $('#find')) { $('#find').value = typed; findSection(typed); }
   view.scrollTop = y;
   view.querySelectorAll('details').forEach((d, i) => { if (open[i]) d.open = true; });
 }
@@ -193,16 +197,14 @@ const views = {
 
   // ------------------------------------------------------------ shifts
   shifts() {
-    const id = shiftSection(), mine = S.me.sections, list = shifts(), picked = ui.picked.size;
+    const id = shiftSection(), list = shifts(), picked = ui.picked.size;
     const start = Date.parse(`${iso(now())}T12:00:00+02:00`) / 1000;
-    const option = s => html`<option value="${s.id}" ${s.id === id ? 'selected' : ''}>${s.number}. ${s.name}</option>`;
     const slots = (ui.slots ?? []).filter(s => s.start + 3600 > now());
     return html`<h1>Shifts</h1>
       ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}</div>
         <button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></li>`)}</ul>`}
       <h2>Book a shift</h2>
-      <label>Section<select data-change="section">${mine.length > 0 && html`<optgroup label="Your sections">${S.area.sections.filter(s => mine.includes(s.id)).map(option)}</optgroup>`}
-        <optgroup label="${mine.length ? 'Other sections' : 'All sections'}">${S.area.sections.filter(s => !mine.includes(s.id)).map(option)}</optgroup></select></label>
+      <p class="label">Section</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
       ${ui.slots ? html`<ul class="slots">${slots.map(s => {
         const own = s.people.find(p => p.me), full = !own && s.people.length >= S.config.maxPerSlot, busyElsewhere = !own && S.bookings.some(b => b.start === s.start);
@@ -211,6 +213,16 @@ const views = {
           <em>${own ? 'Booked' : full ? 'Full' : busyElsewhere ? 'You are in another section' : s.people.length === 1 ? 'Needs a partner' : ''}</em></button></li>`;
       })}</ul>` : html`<p>Loading</p>`}
       ${picked > 0 && html`<div class="sticky"><button class="primary big" data-act="book">Book ${plural(picked, 'hour')}</button></div>`}`;
+  },
+
+  // ------------------------------------------------------------ choose a section to book
+  sections() {
+    const mine = S.me.sections, id = shiftSection();
+    const row = s => html`<li data-find="${`${s.number} ${s.name} ${streetNames(s.id)}`.toLowerCase()}"><button data-act="choose" data-id="${s.id}" ${s.id === id ? html`aria-current="true"` : ''}>${tag(s.id)}<span><b>${s.name}</b><small>${streetNames(s.id)}</small></span></button></li>`;
+    const group = (title, list) => list.length > 0 && html`<section><h2>${title}</h2><ul class="choices">${list.map(row)}</ul></section>`;
+    return html`<h1>Choose a section</h1><label>Find a street or section<input id="find" type="search" autocomplete="off" enterkeyhint="search"></label>
+      ${group('Your sections', S.area.sections.filter(s => mine.includes(s.id)))}${group(mine.length ? 'Other sections' : 'All sections', S.area.sections.filter(s => !mine.includes(s.id)))}
+      <p id="nofind" hidden>No street or section matches. Check the spelling, or try part of the name.</p>`;
   },
 
   // ------------------------------------------------------------ radio
@@ -249,7 +261,7 @@ const views = {
     const m = S.me;
     return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
       ${m.coordinator && html`<button class="primary big" data-go="coordinator">Manage members</button>`}
-      <h2>Your sections</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br>${plural(streetsOf(id).length, 'street')}</div>
+      <h2>Your sections</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li>
@@ -301,6 +313,7 @@ const radioStatus = () => radio.talking ? 'Let go when you are done.' : radio.sp
 
 // ================================================================ back button
 // Every screen gets a browser history entry, so the phone's Back button and swipe step through them.
+let chosen = null; // the section picked in the list, applied on the way back to Shifts
 let here = null, leaving = false, guarded = !!history.state?.guarded, quitting = null;
 const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, guarded });
 const key = p => p.report ? 'report' : p.view === 'map' ? `map ${p.section}` : p.view;
@@ -336,6 +349,8 @@ addEventListener('popstate', async e => {
   leaving = false;
   const wasReport = here.report;
   if (wasReport) closeReport();
+  if (chosen && p.view === 'shifts') { p.shift = chosen; history.replaceState(p, ''); }
+  chosen = null;
   if (p.report) { p.report = false; history.replaceState(p, ''); } // going forward to a report that is already closed
   here = p;
   if (wasReport && p.view === S.view) return draw();
@@ -377,6 +392,7 @@ const actions = {
     if (!await ask({ title: `Leave ${s.name}?`, text: 'Your upcoming shifts in this section are cancelled.', ok: 'Leave section', danger: true })) return;
     await api(`/sections/${s.id}/leave`, {}); await loadBookings();
   },
+  choose: b => { chosen = b.dataset.id; here.from === 'shifts' ? history.back() : (S.section = ui.section = chosen, chosen = null, go('shifts')); },
   day: async b => { ui.date = b.dataset.date; ui.slots = null; ui.picked.clear(); visited(); draw(); await loadSlots(); draw(); },
   slot: b => { const t = +b.dataset.start; ui.picked.has(t) ? ui.picked.delete(t) : ui.picked.add(t); draw(); },
   book: async () => {
@@ -439,7 +455,6 @@ document.addEventListener('click', e => {
   if (run) busy(b, () => run(b));
 });
 document.addEventListener('change', e => {
-  if (e.target.dataset.change === 'section') { ui.section = e.target.value; ui.slots = null; ui.picked.clear(); visited(); loadSlots().then(draw); draw(); }
   if (e.target.dataset.change === 'pretend') { pretend.mode = e.target.value; if (stopFollowing) { following(false); following(true); } }
 });
 // Talk button: hold with a finger, mouse or the space bar.
@@ -448,6 +463,14 @@ for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, sto
 document.addEventListener('contextmenu', e => { if (e.target.closest('#ptt')) e.preventDefault(); });
 document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target.id === 'ptt') { e.preventDefault(); if (!e.repeat) talk(); } });
 document.addEventListener('keyup', e => { if (e.code === 'Space') stopTalking(); });
+view.addEventListener('input', e => { if (e.target.id === 'find') findSection(e.target.value); });
+/** Hides sections without the typed words. Done here and not in draw(), so the keyboard stays open. */
+function findSection(text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  view.querySelectorAll('[data-find]').forEach(li => { li.hidden = !words.every(w => /^\d+$/.test(w) ? li.dataset.find.split(' ').includes(w) : li.dataset.find.includes(w)); });
+  view.querySelectorAll('.choices').forEach(ul => { ul.parentElement.hidden = !ul.querySelector('li:not([hidden])'); });
+  $('#nofind').hidden = !!view.querySelector('[data-find]:not([hidden])');
+}
 setInterval(() => { if (joined && S.view === 'map' && !document.hidden) { draw(); drawMap(); } }, 20000);
 
 function drawTestBar() {
