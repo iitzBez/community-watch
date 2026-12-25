@@ -1,6 +1,6 @@
 # Draws the app icons (a lookout beacon). Run: powershell -ExecutionPolicy Bypass -File tools\make-icons.ps1
 Add-Type -AssemblyName System.Drawing
-$out = Join-Path $PSScriptRoot '..\src\CommunityWatch\wwwroot\icons'
+$out = Join-Path $PSScriptRoot '..\public\icons'
 New-Item -ItemType Directory -Force $out | Out-Null
 $out = (Resolve-Path $out).Path
 foreach ($s in 192, 512) {
