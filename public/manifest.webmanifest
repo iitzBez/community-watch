@@ -1,6 +1,6 @@
 {
-  "name": "Community Watch",
-  "short_name": "Watch",
+  "name": "Watch It",
+  "short_name": "Watch It",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#15121f",

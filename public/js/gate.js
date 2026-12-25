@@ -15,7 +15,7 @@ export function gate(onChange) {
 /** The Back button on the sign-in screens. */
 export const gateBack = m => { mode = m ?? 'signin'; if (!S.me) redraw(); };
 const redraw = () => { gate(done); scrollTo(0, 0); };
-const brand = () => html`<div class="brand"><img src="/icons/icon-192.png" alt="" width="56" height="56"><div><b>Community Watch</b><span>${S.area.name}, ${S.area.city}</span></div></div>`;
+const brand = () => html`<div class="brand"><svg class="eye" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#4b2e91"/><g class="lid"><path d="M6 24C18 9 30 9 42 24C30 39 18 39 6 24Z" fill="#d3f03a"/><g class="iris"><circle cx="24" cy="24" r="7.6" fill="#2a1659"/><circle cx="26.6" cy="21.4" r="2.3" fill="#fff"/></g></g></svg><div><b>Watch It</b><span>${S.area.name}, ${S.area.city}</span></div></div>`;
 
 const signIn = () => html`${brand()}<h1>Sign in</h1><form data-form="login">
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" required></label>

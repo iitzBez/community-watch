@@ -1,5 +1,5 @@
 // Keeps the app usable without signal, so a report can still be sent. Always prefers the newest version.
-const CACHE = 'watch-10';
+const CACHE = 'watch-11';
 const SHELL = ['/', '/css/app.css', '/fonts/overpass.woff2', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/icons/icon-192.png',
   '/js/app.js', '/js/core.js', '/js/gate.js', '/js/geo.js', '/js/hub.js', '/js/map.js', '/js/radio.js', '/js/report.js', '/js/mic-worklet.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

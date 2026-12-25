@@ -1,4 +1,4 @@
-# Community Watch
+# Watch It
 
 Web app for neighbourhood patrols, starting with Monument Park (Ward 42), Pretoria. It runs on Cloudflare's free plan.
 
