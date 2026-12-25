@@ -1,7 +1,12 @@
 // Entry point. Cloudflare serves the files in /public itself; only /api, /hub and /i come here.
 export { Watch } from './watch.js';
 
-const refuse = (error, status) => Response.json({ error }, { status });
+// Answers from here are data, never pages: nothing in them may run, load or be framed. The report page sets its own, looser policy.
+const HEADERS = {
+  'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'", 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Resource-Policy': 'same-origin', 'Strict-Transport-Security': 'max-age=31536000', 'X-Robots-Tag': 'noindex'
+};
+const refuse = (error, status) => Response.json({ error }, { status, headers: { ...HEADERS, 'Cache-Control': 'no-store' } });
 
 export default {
   async fetch(request, env) {
@@ -14,7 +19,7 @@ export default {
       const response = await env.WATCH.get(env.WATCH.idFromName('main'), { locationHint: 'afr' }).fetch(request);
       if (response.status === 101) return response;
       const out = new Response(response.body, response);
-      out.headers.set('X-Content-Type-Options', 'nosniff');
+      for (const [name, value] of Object.entries(HEADERS)) if (!out.headers.has(name)) out.headers.set(name, value);
       if (!out.headers.has('Cache-Control')) out.headers.set('Cache-Control', 'no-store');
       return out;
     } catch (e) {

@@ -9,8 +9,8 @@ export function gate(onChange) {
   done = onChange;
   clearInterval(poll);
   const m = S.me;
-  root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.status === 'unverified' ? verify() : waiting()}</div>`;
-  if (m && m.status !== 'unverified') poll = setInterval(async () => { const me = await api('/me').catch(() => null); if (me && me.status !== S.me.status) { clearInterval(poll); done(me); } }, 15000);
+  root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.mustChange ? choose() : m.status === 'unverified' ? verify() : waiting()}</div>`;
+  if (m && !m.mustChange && m.status !== 'unverified') poll = setInterval(async () => { const me = await api('/me').catch(() => null); if (me && me.status !== S.me.status) { clearInterval(poll); done(me); } }, 15000);
 }
 /** The Back button on the sign-in screens. */
 export const gateBack = m => { mode = m ?? 'signin'; if (!S.me) redraw(); };
@@ -29,12 +29,17 @@ const signUp = () => html`${brand()}<h1>Join the watch</h1><p>For people who liv
   <div class="two narrow"><label>House no.<input name="house" autocomplete="off" maxlength="40" required></label><label>Street<input name="street" list="streets" autocomplete="off" maxlength="80" required></label></div>
   <datalist id="streets">${[...new Set(S.area.streets.map(s => s.name))].sort().map(n => html`<option value="${n}"></option>`)}</datalist>
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" placeholder="082 123 4567" required></label>
-  <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required><small>At least 8 characters</small></label>
+  <label>Password<input name="password" type="password" autocomplete="new-password" minlength="10" required><small>At least 10 characters. Three or four words work well.</small></label>
   <details><summary>Code of conduct and privacy</summary><ul><li>Watch and report. Never confront, chase or detain anyone, and leave action to the police and the security company.</li><li>Describe what people do, not who they are. Do not use the app to target anyone for their race, nationality or appearance.</li>
     <li>Coordinators see your name, address and number. Other members see your first name and the first letter of your surname.</li><li>Your live location is shared only while you are checked in, only with members of that section. It is not stored.</li><li>Your account details, shifts and reports are kept by our hosting company, Cloudflare, on servers outside South Africa.${S.config.encrypted ? ' Your name, number, address and password are encrypted.' : ''}</li>
     <li>Reports, photos and their location are shared with watch members and ${S.config.security.name}.</li><li>You can delete your account and data at any time under Profile.</li></ul></details>
   <label class="check"><input type="checkbox" name="consent" required> I accept the code of conduct and how my data is used</label>
   <button class="primary big">Create account</button></form><button class="quiet big" data-gate="signin">I already have an account</button>`;
+
+const choose = () => html`${brand()}<h1>Choose your own password</h1><p>You signed in with a temporary password that your coordinator also knows.</p><form data-form="choose">
+  <label>Temporary password<input name="current" type="password" autocomplete="current-password" required></label>
+  <label>New password<input name="password" type="password" autocomplete="new-password" minlength="10" required><small>At least 10 characters. Three or four words work well.</small></label>
+  <button class="primary big">Save password</button></form>${footer(false)}`;
 
 const verify = () => html`${brand()}<h1>Confirm where you live</h1><p>Stand at home, at <b>${S.me.house} ${S.me.street}</b>. The app checks once that your phone is there. It keeps the distance to your street, not your position.</p>
   <button class="primary big" data-gate="verify">${icon('locate')} Check my location</button><p id="gate-status" class="hint" aria-live="polite"></p>${footer()}`;
@@ -51,6 +56,7 @@ root.addEventListener('submit', e => {
   e.preventDefault();
   const form = e.target, f = Object.fromEntries(new FormData(form));
   busy($('button.primary', form), async () => {
+    if (form.dataset.form === 'choose') return done(await api('/me/password', f));
     const me = await api(form.dataset.form === 'login' ? '/login' : '/signup', form.dataset.form === 'login' ? f : { ...f, area: f.area ?? S.area.id, consent: !!f.consent });
     mode = 'signin'; await done(me);
   });
@@ -74,7 +80,7 @@ root.addEventListener('click', e => {
     } catch (err) { p.textContent = ''; throw err; }
   });
   if (act === 'code') busy(b, async () => {
-    const r = await ask({ title: 'Coordinator setup code', text: 'The code is shown in the server log when the app starts for the first time.', ok: 'Use code', fields: [{ name: 'value', label: 'Setup code' }] });
+    const r = await ask({ title: 'Coordinator setup code', text: 'The code saved in Cloudflare as SETUP_CODE.', ok: 'Use code', fields: [{ name: 'value', label: 'Setup code' }] });
     if (r) await done(await api('/me/coordinator', r));
   });
 });

@@ -67,6 +67,16 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 
 A GPS position sent by a phone can be faked by someone determined. That is why coordinator approval is on by default.
 
+## Security
+
+- **Sign-in:** the cookie cannot be read by scripts, is never sent from other sites, and stops working on the server at sign-out. Members can sign out their other devices. Making a coordinator, resetting a password, changing one and deleting an account ask for the password again.
+- **Passwords:** at least 10 characters, and easily guessed ones are refused. After 8 wrong tries from one connection a number is locked there for 15 minutes; 40 an hour in total from anywhere.
+- **Temporary passwords** from a coordinator work for 3 days and must be replaced before anything else opens.
+- **Limits:** 30 new accounts an hour per connection, 40 reports and 80 photos a day per member.
+- **Coordinator actions** are listed under Members and kept for a year.
+- **Browser rules** are in `public/_headers` and `server/index.js`. If the site moves to another address, change it in the `connect-src` line of `_headers`.
+- Delete the `SETUP_CODE` secret once there is a coordinator. If the last coordinator leaves, the code would work again.
+
 ## Free plan limits
 
 Limits reset at 02:00 South African time. Going over one causes errors until then, not a bill.

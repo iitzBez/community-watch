@@ -1,14 +1,16 @@
 // Everything the app asks for over /api, plus the public report page under /i.
 import { areas } from './areas.js';
 import { reportPage, TYPES } from './report-page.js';
-import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, randomHex, randomWord, sameText, sign } from './util.js';
+import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
+const MAX_REPORTS = 40, MAX_PHOTOS = 80;      // per member per day, so one account cannot flood the watch or fill the storage
+const TEMPORARY = 3 * DAY;                    // how long a password handed out by a coordinator works
 const MAX_PHOTO = 1900 * 1024;                // phones shrink photos to well under this
 const MAX_DATABASE = 900 * 1024 * 1024;       // the free plan stops all saving at 1 GB, so photos stop first
 
 // ---------------------------------------------------------------- sign-in cookie
-const cookie = (request, value, age) => `watch=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
+const cookie = (request, value, age) => `watch=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${age}${new URL(request.url).protocol === 'https:' ? '; Secure' : ''}`;
 async function signIn(w, request, u, body) {
   const expires = now() + SESSION;
   return Response.json(body, { headers: { 'Set-Cookie': cookie(request, `${u.id}.${expires}.${await sign(w.secret, `${u.id}.${expires}.${u.stamp}`)}`, SESSION) } });
@@ -20,22 +22,33 @@ export async function member(w, request, { active = true, coordinator = false } 
   const [id, expires, mac] = (/(?:^|;\s*)watch=([^;]*)/.exec(request.headers.get('Cookie') ?? '')?.[1] ?? '').split('.');
   const claimed = id && mac && +expires > now() ? w.user(id) : null;
   const valid = claimed && await sameText(mac, await sign(w.secret, `${id}.${expires}.${claimed.stamp}`));
-  const u = valid ? w.user(id) : null; // read again: it may have changed while the signature was checked
+  const u = valid && !w.one('SELECT 1 FROM revoked WHERE mac=?', mac) ? w.user(id) : null; // read again: it may have changed while the signature was checked
   if (!u || u.stamp !== claimed.stamp) throw new Fail('Please sign in.', 401);
+  if (active && u.temp) throw new Fail('Choose your own password first.', 403);
   if (active && u.status !== 'active') throw new Fail('Your membership is not active yet.', 403);
   if (coordinator && !u.coordinator) throw new Fail('Only coordinators can do this.', 403);
-  u.expires = +expires;
+  u.expires = +expires; u.mac = mac;
   return u;
 }
+
+/** For the most damaging actions a sign-in alone is not enough, so someone holding an unlocked phone cannot do them. */
+async function confirm(w, u, password, message) {
+  const key = `confirm ${u.id}`;
+  if (w.tries(key) >= 8) throw new Fail('Too many wrong passwords. Try again in 15 minutes.', 429);
+  w.addTry(key, 900, true);
+  if (!await w.checkPassword(u, password)) throw new Fail(message);
+  w.all('DELETE FROM tries WHERE name=?', key);
+}
+const visitor = (w, request) => w.lookup(network(request.headers.get('CF-Connecting-IP')));
 
 const setting = (w, name) => Number(w.env[name]);
 const setupOpen = w => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users WHERE coordinator=1 LIMIT 1');
 const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
-const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, sections: mySections(w, u.id) });
+const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id),
+  security: u.status === 'active' && !u.temp ? w.env.SECURITY_WHATSAPP : null });
 const dutyDto = d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
-const goodPassword = p => { if (typeof p !== 'string' || p.length < 8 || p.length > 200) throw new Fail('Use a password of at least 8 characters.'); return p; };
 function goodFix(w, f) {
   if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
   if (f.accuracy > setting(w, 'MAX_GPS_ACCURACY_METRES')) throw new Fail(`Your GPS is only accurate to ${Math.round(f.accuracy)} m. Go outside, wait a few seconds and try again.`);
@@ -65,7 +78,7 @@ const findReport = (w, token) => TOKEN.test(token) ? w.one('SELECT * FROM incide
 const OPEN = null, ANY = { active: false }, ACTIVE = {}, COORDINATOR = { coordinator: true };
 const routes = [
   ['GET', '/api/config', OPEN, ({ w }) => ({
-    security: { name: w.env.SECURITY_NAME, phone: w.env.SECURITY_WHATSAPP, isTest: w.env.SECURITY_NUMBER_IS_TEST !== 'false' },
+    security: { name: w.env.SECURITY_NAME, isTest: w.env.SECURITY_NUMBER_IS_TEST !== 'false' },
     setup: setupOpen(w), encrypted: !!w.vault, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
     areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city }))
   })],
@@ -77,32 +90,53 @@ const routes = [
     if (!first || first.length > 60 || !last || last.length > 60) throw new Fail('Enter your name and surname.');
     if (!number) throw new Fail('Enter a valid cellphone number, for example 082 123 4567.');
     if (!house || house.length > 40 || street.length < 2 || street.length > 80) throw new Fail('Enter your house number and street.');
-    goodPassword(b.password);
+    goodPassword(b.password, { first, last, street });
     if (b.consent !== true) throw new Fail('Please accept the code of conduct and privacy notice.');
     if (!areas.has(b.area)) throw new Fail('Choose your area.');
     const match = areas.get(b.area).file.streets.find(s => s.name.toLowerCase() === street.toLowerCase())?.name;
+    // Limits joining in bulk, and trying number after number to find out who is a member.
+    const from = await visitor(w, request), made = `joined ${from}`, taken = `taken ${from}`;
+    if (w.tries(made) >= 30 || w.tries(taken) >= 5) throw new Fail('Too many tries from this connection. Try again in an hour.', 429);
     const id = randomHex(16), details = { first, last, phone: number, house, street: match ?? street }, c = await w.columns(id, details), pass = await w.hashPassword(b.password);
     const row = w.one(`INSERT INTO users(id,area,first,last,phone,pass,stamp,house,street,sealed,street_listed,status,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,'unverified',?)
       ON CONFLICT(phone) DO NOTHING RETURNING *`, id, b.area, c.first, c.last, c.phone, pass, randomHex(12), c.house, c.street, c.sealed, match ? 1 : 0, now());
-    if (!row) throw new Fail('There is already an account with this number. Sign in instead.', 409);
+    if (!row) { w.addTry(taken, 3600); throw new Fail('There is already an account with this number. Sign in instead.', 409); }
+    w.addTry(made, 3600);
     w.people.set(id, details);
     const u = w.full(row);
     return signIn(w, request, u, meDto(w, u));
   }, 'auth'],
 
   ['POST', '/api/login', OPEN, async ({ w, b, request }) => {
-    const number = phone(b.phone) ?? '', code = await w.lookup(number), key = `login ${code}`;
-    // Slows down password guessing on one number, whichever network the guesses come from. Counted before the slow check, so guesses cannot run side by side.
+    const number = phone(b.phone) ?? '', code = await w.lookup(number), all = `login ${code}`, key = `${all} ${await visitor(w, request)}`;
+    // Slows down password guessing on one number. Counted before the slow check, so guesses cannot run side by side.
+    // Mostly per connection, so a stranger typing wrong passwords does not lock the member out; the higher limit covers guesses from many connections.
     if (w.tries(key) >= 8) throw new Fail('Too many wrong passwords. Try again in 15 minutes.', 429);
-    if (number) w.addTry(key, 900, true);
+    if (w.tries(all) >= 40) throw new Fail('Too many wrong passwords. Try again in an hour.', 429);
+    if (number) { w.addTry(key, 900, true); w.addTry(all, 3600); }
     const u = w.full(w.one('SELECT * FROM users WHERE phone=?', code));
     if (!u) await w.hashPassword(text(b.password).slice(0, 200)); // takes as long as a wrong password, so it does not show who is a member
     if (!u || !await w.checkPassword(u, b.password)) throw new Fail('The number or password is wrong.', 401);
-    w.all('DELETE FROM tries WHERE name=?', key);
+    w.all('DELETE FROM tries WHERE name IN (?,?)', key, all);
+    if (u.temp && u.temp < now()) throw new Fail('That temporary password has expired. Ask your coordinator for a new one.', 401);
     return signIn(w, request, u, meDto(w, u));
   }, 'auth'],
 
-  ['POST', '/api/logout', OPEN, ({ request }) => signOut(request)],
+  // Also ends the sign-in on the server, so a copy of the cookie is worth nothing afterwards.
+  ['POST', '/api/logout', OPEN, async ({ w, request }) => {
+    const u = await member(w, request, ANY).catch(() => null);
+    if (u) {
+      w.all('DELETE FROM revoked WHERE until<?', now());
+      w.all('INSERT OR IGNORE INTO revoked(mac,until) VALUES(?,?)', u.mac, u.expires);
+      w.disconnect(u.id, u.mac);
+    }
+    return signOut(request);
+  }],
+  ['POST', '/api/me/signout-others', ANY, ({ w, u, request }) => {
+    const changed = w.one('UPDATE users SET stamp=? WHERE id=? RETURNING *', randomHex(12), u.id);
+    w.disconnect(u.id);
+    return signIn(w, request, changed, {});
+  }, 'user'],
   ['GET', '/api/me', ANY, ({ w, u, request }) => u.expires - now() < SESSION / 2 ? signIn(w, request, u, meDto(w, u)) : meDto(w, u)],
 
   // Verification: the phone must be at the home address given at sign-up.
@@ -119,20 +153,23 @@ const routes = [
   ['POST', '/api/me/coordinator', ANY, async ({ w, u, b }) => {
     const right = await sameText(text(b.value).toUpperCase(), text(w.env.SETUP_CODE).toUpperCase());
     if (!right || !setupOpen(w) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
+    w.audit(u.id, u.id, 'setup');
     return meDto(w, w.full(w.one("UPDATE users SET coordinator=1, status='active' WHERE id=? RETURNING *", u.id)));
   }, 'auth'],
 
   ['POST', '/api/me/password', ANY, async ({ w, u, b, request }) => {
-    if (!await w.checkPassword(u, b.current)) throw new Fail('Your current password is wrong.');
-    const pass = await w.hashPassword(goodPassword(b.password));
-    const changed = w.one('UPDATE users SET pass=?, stamp=? WHERE id=? RETURNING *', pass, randomHex(12), u.id);
+    goodPassword(b.password, u);
+    if (b.password === b.current) throw new Fail('Choose a password that is different from the current one.');
+    await confirm(w, u, b.current, 'Your current password is wrong.');
+    const pass = await w.hashPassword(b.password);
+    const changed = w.one('UPDATE users SET pass=?, stamp=?, temp=NULL WHERE id=? RETURNING *', pass, randomHex(12), u.id);
     if (!changed) throw new Fail('Please sign in.', 401);
     w.disconnect(u.id);
-    return signIn(w, request, changed, {});
+    return signIn(w, request, changed, meDto(w, w.full(changed)));
   }, 'auth'],
 
   ['POST', '/api/me/delete', ANY, async ({ w, u, b, request }) => {
-    if (!await w.checkPassword(u, b.password)) throw new Fail('Your password is wrong.');
+    await confirm(w, u, b.password, 'Your password is wrong.');
     w.endPatrol(u.id);
     w.ctx.storage.transactionSync(() => {
       for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
@@ -248,6 +285,7 @@ const routes = [
     if (!TOKEN.test(b.token) || !Object.hasOwn(TYPES, b.type)) throw new Fail('Choose what kind of incident this is.');
     const photoOwner = w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', b.token)?.user_id;
     if (photoOwner && photoOwner !== u.id) throw notFound();
+    if (w.one('SELECT COUNT(*) n FROM incidents WHERE user_id=? AND created>? AND token<>?', u.id, now() - DAY, b.token).n >= MAX_REPORTS) throw new Fail('You have sent too many reports today.', 409);
     const at = validFix({ ...b, accuracy: b.accuracy ?? 0 }) ? b : {};
     const added = w.one(`INSERT INTO incidents(token,area,section_id,user_id,type,text,people,vehicle,direction,street,in_progress,weapons,lat,lon,accuracy,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(token) DO NOTHING RETURNING id`, b.token, u.area, at.lat === undefined ? null : area(u).nearestSection(at.lat, at.lon, 150), u.id, b.type, clip(b.text, 2000) ?? '',
@@ -266,6 +304,7 @@ const routes = [
     const report = w.one('SELECT user_id FROM incidents WHERE token=?', p.token), owner = report ?? w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', p.token);
     if (owner && owner.user_id !== u.id) throw notFound();
     if (w.one('SELECT COUNT(*) n FROM photos WHERE token=?', p.token).n >= 6) throw new Fail('You can add up to 6 photos.');
+    if (w.one('SELECT COUNT(*) n FROM photos WHERE user_id=? AND created>?', u.id, now() - DAY).n >= MAX_PHOTOS) throw new Fail('You have added too many photos today.', 409);
     const id = randomHex(16);
     w.ctx.storage.transactionSync(() => {
       w.all('INSERT INTO photo_data(id,data) VALUES(?,?)', id, data);
@@ -286,7 +325,15 @@ const routes = [
     return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, coordinator: !!m.coordinator,
       gpsDistance: m.gps_distance, gpsAccuracy: m.gps_accuracy, gpsAt: m.gps_at, created: m.created, sameAddress: homes[home(m)].filter(o => o.id !== m.id).map(o => `${o.first} ${o.last}`) }));
   }],
-  ['POST', '/api/coordinator/members/:id/:action', COORDINATOR, async ({ w, u, p }) => {
+  ['GET', '/api/coordinator/log', COORDINATOR, ({ w, u }) => {
+    const name = id => { const m = w.user(id); return m && m.area === u.area ? `${m.first} ${m.last}` : null; };
+    return w.all('SELECT * FROM audit ORDER BY id DESC LIMIT 200').map(a => ({ at: a.at, what: a.what, by: name(a.by), target: name(a.target) })).filter(a => a.by || a.target).slice(0, 40);
+  }],
+  ['POST', '/api/coordinator/members/:id/:action', COORDINATOR, async ({ w, u, p, b }) => {
+    if (['password', 'promote'].includes(p.action)) {
+      await confirm(w, u, b.password, 'Your own password is wrong.');
+      if (!w.user(u.id)?.coordinator) throw notFound(); // may have changed while the password was checked
+    }
     const password = p.action === 'password' ? randomWord(10) : null, pass = password && await w.hashPassword(password), m = w.user(p.id);
     if (!m || m.area !== u.area) throw notFound();
     if (m.id === u.id) throw new Fail('You cannot change your own membership here.');
@@ -303,9 +350,10 @@ const routes = [
     const [from, change] = Object.hasOwn(actions, p.action) ? actions[p.action] : [[]];
     if (!from.includes(m.status)) throw new Fail('That is not possible for this member right now. Reload and try again.', 409);
     if (pass) {
-      w.all('UPDATE users SET pass=?, stamp=? WHERE id=?', pass, randomHex(12), m.id);
-      w.all('DELETE FROM tries WHERE name=?', `login ${m.lookup}`);
+      w.all('UPDATE users SET pass=?, stamp=?, temp=? WHERE id=?', pass, randomHex(12), now() + TEMPORARY, m.id);
+      w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);
     } else w.all(`UPDATE users SET ${change} WHERE id=?`, m.id);
+    w.audit(u.id, m.id, p.action);
     if (p.action === 'suspend') {
       w.all('DELETE FROM bookings WHERE user_id=? AND start>?', m.id, now());
       w.endPatrol(m.id);
@@ -341,7 +389,7 @@ export async function handle(w, request) {
   const url = new URL(request.url), method = request.method === 'HEAD' ? 'GET' : request.method;
   const route = routes.find(r => r.method === method && r.path.test(url.pathname));
   if (!route) throw notFound();
-  if (route.limit === 'auth' && w.addTry(`auth ${request.headers.get('CF-Connecting-IP') ?? ''}`, 60) > 20) throw new Fail(LIMITED, 429);
+  if (route.limit === 'auth' && w.addTry(`auth ${await visitor(w, request)}`, 60) > 20) throw new Fail(LIMITED, 429);
   const json = method === 'POST' && (request.headers.get('Content-Type') ?? '').startsWith('application/json');
   if (json && !(Number(request.headers.get('Content-Length') ?? NaN) <= 65536)) throw new Fail('That is too much text.', 413);
   // Read the body before looking up the member, so nothing can change in between.

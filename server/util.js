@@ -24,6 +24,25 @@ export function phone(raw) {
   return /^\+[1-9]\d{8,14}$/.test(p) && (!p.startsWith('+27') || p.length === 12) ? p : null;
 }
 
+/** What counts as one visitor. A home or phone line gets billions of IPv6 addresses, so those count by their network. */
+export function network(ip) {
+  if (!ip?.includes(':') || ip.includes('.')) return ip ?? '';
+  const [head, tail] = ip.toLowerCase().split('::').map(p => p.split(':').filter(Boolean));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return groups.slice(0, 4).map(g => parseInt(g, 16).toString(16)).join(':');
+}
+
+/** Refuses passwords that are guessed first. Returns the password. */
+const COMMON = new Set(['', 'password', 'passw', 'passwoord', 'wagwoord', 'qwerty', 'qwertyuiop', 'qwertyuiopasdfghjklzxcvbnm', 'asdfghjkl', 'zxcvbnm', 'abc', 'abcdef', 'abcdefg', 'abcdefgh', 'abcdefghij', 'welcome', 'letmein', 'iloveyou', 'admin', 'administrator', 'changeme',
+  'secret', 'monumentpark', 'waterkloof', 'erasmusrand', 'pretoria', 'southafrica', 'suidafrika', 'watchit', 'communitywatch', 'neighbourhoodwatch', 'springbok', 'springboks', 'bluebulls', 'kaizerchiefs', 'orlandopirates', 'test', 'temp', 'temporary']);
+export function goodPassword(p, u) {
+  if (typeof p !== 'string' || p.length < 10 || p.length > 200) throw new Fail('Use a password of at least 10 characters. Three or four words work well.');
+  const lower = p.toLowerCase(), letters = lower.replace(/[^\p{L}]/gu, ''), leet = lower.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '').replace(/[013457@$]/g, c => ({ 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't', '@': 'a', $: 's' })[c]).replace(/[^\p{L}]/gu, '');
+  const own = [u.first + u.last, u.last + u.first, u.first, u.last, u.street].map(x => x.toLowerCase().replace(/[^\p{L}]/gu, ''));
+  if (new Set(lower).size < 5 || [letters, leet].some(x => COMMON.has(x) || own.includes(x))) throw new Fail('That password is too easy to guess. Use three or four words that only you would think of.');
+  return p;
+}
+
 // ---- secrets
 export const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 export const unhex = s => Uint8Array.from(s.match(/../g) ?? [], x => parseInt(x, 16));

@@ -1,5 +1,5 @@
 // Incident reports. WhatsApp must open immediately, so the report and photos upload in the background.
-import { S, $, html, icon, api, store, toast, section, now, time } from './core.js';
+import { S, $, html, icon, api, store, toast, section, now, time, securityPhone } from './core.js';
 import { getFix, lastFix } from './geo.js';
 import { tiles } from './map.js';
 
@@ -130,13 +130,13 @@ function message(r) {
     `\nFrom: ${S.me.first} ${S.me.last}${on ? `, on patrol in ${on.name}` : ''}`
   ].filter(Boolean).join('\n');
 }
-const whatsapp = text => `https://wa.me/${S.config.security.phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
+const whatsapp = text => `https://wa.me/${securityPhone().replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 
 function send(r) {
   const url = whatsapp(message(r)), photos = draft.photos;
   // Must happen inside the tap, before any waiting, or phones block it.
   if (!window.open(url, '_blank')) location.href = url;
-  delete r.photos;
+  delete r.photos; r.by = S.me.id;
   store.set('outbox', [...(store.get('outbox') ?? []), r]);
   flush();
   map?.remove(); map = null;
@@ -146,7 +146,7 @@ function send(r) {
     <p id="r-status" class="hint"></p>
     <a class="button primary big" href="${url}" target="_blank" rel="noopener">Open WhatsApp again</a>
     ${files.length > 0 && navigator.canShare?.({ files }) && html`<button class="quiet big" data-r="share">Send the photos in WhatsApp too</button>`}
-    <a class="button quiet big" href="tel:${S.config.security.phone}">${icon('phone')} Call ${S.config.security.name}</a>
+    <a class="button quiet big" href="tel:${securityPhone()}">${icon('phone')} Call ${S.config.security.name}</a>
     ${r.type === 'emergency' && html`<a class="button quiet big" href="tel:10111">${icon('phone')} Call the police, 10111</a>`}
     <button class="quiet big" data-r="close">Done</button></div>`;
   draft.files = files;
@@ -160,11 +160,12 @@ function status() {
 let flushing = false;
 /** Sends saved reports. Runs again on reconnect, so nothing is lost without signal. */
 export async function flush() {
-  if (flushing) return;
+  if (flushing || !S.me) return;
   flushing = true;
   try {
     for (let r; (r = store.get('outbox')?.[0]);) {
-      try { await api('/incidents', r, { keepalive: true }); }
+      // One left behind by someone else who used this phone must not go out under this member's name.
+      try { if (!r.by || r.by === S.me.id) await api('/incidents', r, { keepalive: true }); }
       catch (e) { if (!e.status || e.status >= 500 || e.status === 429 || e.status === 401) break; toast(`A report was not saved: ${e.message}`, 'bad'); }
       store.set('outbox', store.get('outbox').filter(x => x.token !== r.token));
     }

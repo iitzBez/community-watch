@@ -1,4 +1,4 @@
-import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural } from './core.js';
+import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural, securityPhone } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, zoomTo, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
@@ -15,7 +15,7 @@ async function boot() {
   try { S.config = await api('/config'); store.set('config', S.config); } catch { S.config = store.get('config'); }
   if (!S.config) { $('#gate').innerHTML = html`<div class="page"><h1>No connection</h1><p>Check your signal, then reload.</p><button class="primary big" data-act="reload">Reload</button></div>`; return; }
   try { S.me = await api('/me'); store.set('me', S.me); }
-  catch (e) { S.me = e.status === 0 || e.status >= 500 ? store.get('me') : null; }
+  catch (e) { S.me = e.status === 0 || e.status >= 500 ? store.get('me') : null; if (!S.me) store.set('me', null); }
   await enter();
 }
 
@@ -26,7 +26,7 @@ export async function enter() {
     try { S.area = await api(`/areas/${id}`); store.set('area', S.area); } catch { S.area = store.get('area'); }
   }
   drawTestBar();
-  const active = S.me?.status === 'active';
+  const active = S.me?.status === 'active' && !S.me.mustChange;
   $('#gate').hidden = active; $('#shell').hidden = !active;
   if (!active) { leave(); return gate(async me => { S.me = me; store.set('me', me); await enter(); }); }
   $('#gate').innerHTML = '';
@@ -266,9 +266,9 @@ const views = {
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li>
-        <li><div>${S.config.security.name}${S.config.security.isTest && ' (test number)'}</div><a class="button quiet small" href="tel:${S.config.security.phone}">Call</a></li></ul>
+        <li><div>${S.config.security.name}${S.config.security.isTest && ' (test number)'}</div><a class="button quiet small" href="tel:${securityPhone()}">Call</a></li></ul>
       <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, only with members of that section, and is never stored.</p>
-      <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
+      <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
   },
 
   // ------------------------------------------------------------ coordinator
@@ -284,8 +284,9 @@ const views = {
         ${m.status === 'suspended' && act(m, 'reinstate', 'Reinstate')}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
         ${act(m, 'password', 'Reset password')}`}</div></article>`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
-    return html`<h1>Members</h1><h2>Waiting for approval</h2>${waiting.length ? waiting.map(card) : html`<p>Nobody is waiting.</p>`}
-      ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<h2>${v} (${l.length})</h2>${l.map(card)}`; })}`;
+    return html`<h1>Members</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
+      ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<h2>${v} (${l.length})</h2>${l.map(card)}`; })}
+      ${ui.audit?.length > 0 && html`<h2>Coordinator actions</h2><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${a.what !== 'setup' && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul>`}`;
   }
 };
 
@@ -384,7 +385,8 @@ function go(v) {
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited();
 }
-const loadMembers = async () => { ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
+const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code' };
+const loadMembers = async () => { ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
 function pickSection(id) {
   if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
   here.scroll = view.scrollTop;
@@ -439,8 +441,12 @@ const actions = {
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }
   },
   password: async () => {
-    const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password, at least 8 characters', type: 'password', autocomplete: 'new-password' }] });
+    const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password, at least 10 characters', type: 'password', autocomplete: 'new-password' }] });
     if (r) { await api('/me/password', r); toast('Password changed. Other devices were signed out.'); }
+  },
+  others: async () => {
+    if (!await ask({ title: 'Sign out your other devices?', text: 'Do this if you lost a phone or signed in on one that is not yours. This phone stays signed in.', ok: 'Sign them out' })) return;
+    await api('/me/signout-others', {}); toast('Your other devices were signed out.');
   },
   logout: async () => {
     if (S.duty.me && !await ask({ title: 'Sign out during your patrol?', text: 'This ends your patrol.', ok: 'Sign out', danger: true })) return;
@@ -455,10 +461,12 @@ const actions = {
     const m = ui.members.find(m => m.id === b.dataset.id), what = b.dataset.do, name = `${m.first} ${m.last}`;
     const sure = { reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members and see addresses and numbers.'],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
-    if (sure && !await ask({ title: sure[0], text: sure[1], ok: 'Yes, continue', danger: what !== 'promote' })) return;
-    const r = await api(`/coordinator/members/${m.id}/${what}`, {});
+    const fields = ['password', 'promote'].includes(what) ? [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }] : [];
+    const answer = sure && await ask({ title: sure[0], text: sure[1], ok: 'Yes, continue', danger: what !== 'promote', fields });
+    if (sure && !answer) return;
+    const r = await api(`/coordinator/members/${m.id}/${what}`, answer || {});
     await loadMembers();
-    if (r.password) await ask({ title: 'Temporary password', text: `${r.password}   Give this to ${name}. They can change it under Profile.`, ok: 'Done', cancel: null });
+    if (r.password) await ask({ title: 'Temporary password', text: `${r.password}   Give this to ${name}. It works for 3 days, and they must choose their own when they sign in.`, ok: 'Done', cancel: null });
   }
 };
 function clearAndReload() { ['me', 'outbox'].forEach(k => store.set(k, null)); location.reload(); }

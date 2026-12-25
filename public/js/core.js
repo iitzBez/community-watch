@@ -34,6 +34,9 @@ export const store = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } }
 };
 
+/** The security company's number. Only signed-in members get it. */
+export const securityPhone = () => S.me?.security ?? S.config.security.phone ?? '';
+
 // ---- time, always shown in South African time
 const tz = 'Africa/Johannesburg';
 const fmt = o => { const f = new Intl.DateTimeFormat('en-ZA', { timeZone: tz, hourCycle: 'h23', ...o }); return t => f.format(new Date(t * 1000)); };

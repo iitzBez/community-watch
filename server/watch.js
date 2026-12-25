@@ -30,7 +30,10 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY, token TEXT NOT NULL, user_id TEXT NOT NULL, type TEXT NOT NULL, created INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS ix_photos_token ON photos(token);
   CREATE TABLE IF NOT EXISTS photo_data(id TEXT PRIMARY KEY, data BLOB NOT NULL);
-  CREATE TABLE IF NOT EXISTS tries(name TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);`;
+  CREATE TABLE IF NOT EXISTS tries(name TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS revoked(mac TEXT PRIMARY KEY, until INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by TEXT NOT NULL, target TEXT NOT NULL, what TEXT NOT NULL);`;
+const MAX_SOCKETS = 5, MAX_MESSAGES = 40; // connections per member, and live messages per connection per second (radio needs about 12)
 
 export class Watch extends DurableObject {
   constructor(ctx, env) {
@@ -39,13 +42,16 @@ export class Watch extends DurableObject {
     this.sql.exec(SCHEMA);
     // Added after the first release, so databases that already exist need it too.
     if (!this.all('PRAGMA table_info(incidents)').some(c => c.name === 'street')) this.sql.exec('ALTER TABLE incidents ADD COLUMN street TEXT');
-    if (!this.all('PRAGMA table_info(users)').some(c => c.name === 'sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
+    const columns = this.all('PRAGMA table_info(users)').map(c => c.name);
+    if (!columns.includes('sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
+    if (!columns.includes('temp')) this.sql.exec('ALTER TABLE users ADD COLUMN temp INTEGER'); // when a coordinator's temporary password runs out
 
     /** user id -> { patrol, area, name, position, visited }. Positions live here only: never stored, gone when the patrol ends. */
     this.duty = new Map();
     this.floor = new Map(); // radio channel -> { user, since, last }
     this.calls = new Map(); // user id -> call; both parties point at the same one
     this.recent = new Map(); // per-member request counts for this minute
+    this.flow = new WeakMap(); // connection -> { second, count }
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(() => this.open()); // nothing else runs until the database is unlocked
   }
@@ -87,6 +93,12 @@ export class Watch extends DurableObject {
     return count;
   }
 
+  /** Remembers who did what to whom, by id only, for a year. */
+  audit(by, target, what) {
+    this.all('DELETE FROM audit WHERE at<?', now() - 365 * DAY);
+    this.all('INSERT INTO audit(at,by,target,what) VALUES(?,?,?,?)', now(), by, target, what);
+  }
+
   // ---------------------------------------------------------------- requests and connections
   async fetch(request) {
     if (this.locked) return Response.json({ error: 'The watch server is locked. Tell your coordinator that DATA_KEY must be checked in Cloudflare.' }, { status: 503 });
@@ -103,16 +115,19 @@ export class Watch extends DurableObject {
   async connect(request) {
     if (request.headers.get('Upgrade') !== 'websocket') throw new Fail('Expected a live connection.', 426);
     const u = await member(this, request), [client, server] = Object.values(new WebSocketPair());
+    const open = this.sockets(u.id).sort((a, b) => a.deserializeAttachment().at - b.deserializeAttachment().at);
+    for (const s of open.slice(0, Math.max(0, open.length - MAX_SOCKETS + 1))) s.close(4002, 'too many connections');
     this.ctx.acceptWebSocket(server, [u.id]);
-    server.serializeAttachment({ user: u.id, area: u.area, at: Date.now() });
+    server.serializeAttachment({ user: u.id, area: u.area, at: Date.now(), expires: u.expires, mac: u.mac });
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  sockets(user) { return this.ctx.getWebSockets(user).filter(s => s.readyState === WebSocket.OPEN); }
+  /** Open connections of one member, or of everyone. A connection does not outlive the sign-in it was made with. */
+  sockets(user) { return this.ctx.getWebSockets(user).filter(s => s.readyState === WebSocket.OPEN && !(s.deserializeAttachment().expires <= now())); }
   /** A phone that lost signal does not say goodbye, so also check that it answered recently. */
   connected(user) { return this.sockets(user).some(s => Date.now() - Math.max(s.deserializeAttachment().at, this.ctx.getWebSocketAutoResponseTimestamp(s)?.getTime() ?? 0) < 75000); }
-  /** Ends every live connection of a member, for example after a password change. */
-  disconnect(user) { for (const s of this.sockets(user)) s.close(4001, 'signed out'); }
+  /** Ends every live connection of a member, for example after a password change, or only those of one sign-in. */
+  disconnect(user, mac) { for (const s of this.sockets(user)) if (!mac || s.deserializeAttachment().mac === mac) s.close(4001, 'signed out'); }
 
   send(users, ...message) {
     const data = JSON.stringify(message);
@@ -120,15 +135,18 @@ export class Watch extends DurableObject {
   }
   sendArea(area, ...message) {
     const data = JSON.stringify(message);
-    for (const s of this.ctx.getWebSockets()) if (s.readyState === WebSocket.OPEN && s.deserializeAttachment().area === area) try { s.send(data); } catch { /* closing */ }
+    for (const s of this.sockets()) if (s.deserializeAttachment().area === area) try { s.send(data); } catch { /* closing */ }
   }
   sectionMembers(section) { return this.all("SELECT u.id FROM members m JOIN users u ON u.id=m.user_id WHERE m.section_id=? AND u.status='active'", section).map(u => u.id); }
 
   webSocketMessage(socket, data) {
     if (this.locked || typeof data !== 'string' || data.length > 9000) return;
+    const { user, expires } = socket.deserializeAttachment(), second = now(), flow = this.flow.get(socket);
+    if (expires <= second) return socket.close(4001, 'signed out');
+    if (flow?.second !== second) this.flow.set(socket, { second, count: 1 }); else if (++flow.count > MAX_MESSAGES) return;
     let m; try { m = JSON.parse(data); } catch { return; }
     if (!Array.isArray(m)) return;
-    const [id, method, a, b, c] = m, { user } = socket.deserializeAttachment(), channel = a === 'all' ? 'all' : 'section';
+    const [id, method, a, b, c] = m, channel = a === 'all' ? 'all' : 'section';
     let result = null;
     switch (method) {
       case 'Move': result = validFix({ lat: a, lon: b, accuracy: c }) ? this.move(user, a, b, c) : null; break;
