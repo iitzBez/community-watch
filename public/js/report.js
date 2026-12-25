@@ -10,6 +10,7 @@ export const TYPES = {
 };
 const el = $('#report');
 let draft, map, marker;
+const streetNames = () => [...new Set(S.area.streets.map(s => s.name))].sort();
 const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 export function openReport() {
@@ -18,7 +19,8 @@ export function openReport() {
   el.hidden = false; document.body.classList.add('locked');
   el.innerHTML = html`<form class="page" novalidate>
     <header><h1>Report an incident</h1><button type="button" class="iconbtn" data-r="close" aria-label="Close">${icon('close')}</button></header>
-    <button type="button" class="sos" data-r="emergency"><b>Emergency</b><span>Sends your location to ${sec.name} now</span></button>
+    <button type="button" class="sos" data-r="emergency">${icon('report')}<b>Tap for SOS</b></button>
+    <p class="hint soshint">In danger? This sends your location to ${sec.name} on WhatsApp, with no form to fill in.</p>
     <p class="hint">Life in danger? Call <a href="tel:10111">10111</a> (police) or <a href="tel:112">112</a> from a cellphone. Keep your distance.</p>
     <fieldset class="types"><legend>What is happening?</legend>
       ${Object.entries(TYPES).map(([k, v]) => html`<label><input type="radio" name="type" value="${k}"><span>${v}</span></label>`)}</fieldset>
@@ -26,7 +28,9 @@ export function openReport() {
     <div class="field"><span class="label">Photos</span><div class="photos" id="r-photos"></div>
       <div class="pick"><label class="button quiet">${icon('camera')} Take photo<input type="file" accept="image/*" capture="environment" data-r="photo" class="sr"></label>
         <label class="button quiet">${icon('gallery')} Gallery<input type="file" accept="image/*" multiple data-r="photo" class="sr"></label></div></div>
-    <div class="field"><span class="label">Where</span><p class="hint" id="r-where"></p><div id="r-map"></div></div>
+    <label>Street where it is happening<input name="street" list="r-streets" autocomplete="off" maxlength="200" placeholder="For example: 120 Albert Street"></label>
+    <datalist id="r-streets">${streetNames().map(n => html`<option value="${n}"></option>`)}</datalist>
+    <div class="field"><span class="label">Pin on the map</span><p class="hint" id="r-where"></p><div id="r-map"></div></div>
     <div class="checks"><label><input type="checkbox" name="inProgress"> Happening now</label><label><input type="checkbox" name="weapons"> Weapons seen</label></div>
     <details><summary>People, vehicle and direction</summary>
       <label>People<input name="people" maxlength="500" placeholder="How many, clothing, height"></label>
@@ -44,7 +48,7 @@ export function openReport() {
   map.on('click', e => place(e.latlng));
   where('Finding your location');
   const mine = draft;
-  const use = f => { if (draft !== mine || mine.moved) return; mine.fix = f; marker.setLatLng([f.lat, f.lon]).addTo(map); map.setView([f.lat, f.lon], 17); where(); };
+  const use = f => { if (draft !== mine || mine.moved) return; mine.fix = f; if (!map) return; marker.setLatLng([f.lat, f.lon]).addTo(map); map.setView([f.lat, f.lon], 17); where(); };
   getFix(use).then(use).catch(e => { if (draft === mine && !mine.fix) where(`${e.message} You can also tap the map to place the pin.`); });
 }
 function where(text) {
@@ -82,15 +86,38 @@ function drawPhotos() {
   box.innerHTML = draft.photos.map(p => html`<figure class="${p.state}">${p.url && html`<img src="${p.url}" alt="">`}<figcaption>${{ busy: 'Uploading', done: 'Ready', failed: 'Failed' }[p.state]}</figcaption></figure>`).join('');
 }
 
+// ---------------------------------------------------------------- SOS: one tap, no form
+/** Opens WhatsApp with a ready message and the current location. Never waits more than 5 s for GPS. */
+export async function sos() {
+  draft ??= { token: newToken(), photos: [], moved: false };
+  const mine = draft, street = $('[name=street]', el)?.value.trim() ?? '';
+  if (!mine.moved) mine.fix = lastFix(60);
+  if (!mine.fix) {
+    map?.remove(); map = marker = null;
+    el.hidden = false; document.body.classList.add('locked');
+    el.innerHTML = html`<div class="page done"><header><h1>Finding your location</h1></header><p>WhatsApp opens by itself in a few seconds.</p>
+      <button class="danger big" data-r="now">Send now without waiting</button><button class="quiet big" data-r="close">Cancel</button></div>`;
+    mine.fix = await new Promise(done => {
+      mine.skip = () => done(null);
+      setTimeout(() => done(null), 5000);
+      getFix(f => { mine.best = f; if (f.accuracy <= 100) done(f); }).then(done, () => done(null));
+    }) ?? mine.best ?? lastFix(Infinity);
+    if (draft !== mine) return; // cancelled
+  }
+  send({ token: mine.token, type: 'emergency', text: '', street, inProgress: true, weapons: false, photos: mine.photos.length, ...located() });
+}
+
 // ---------------------------------------------------------------- sending
 function message(r) {
   const f = r.lat != null && `${r.lat.toFixed(6)},${r.lon.toFixed(6)}`, on = S.duty.me && section(S.duty.me.section);
+  const age = draft.fix ? now() - draft.fix.at : 0, old = !draft.moved && age > 120;
   return [
     S.config.security.isTest && '(TEST MESSAGE)',
-    `*${r.type === 'emergency' ? 'EMERGENCY: help needed now' : TYPES[r.type]}*${r.inProgress ? ' - happening now' : ''}`,
+    r.type === 'emergency' ? '*SOS: I am in danger. Please send help to me now.*' : `*${TYPES[r.type]}*${r.inProgress ? ' - happening now' : ''}`,
     `${S.area.name}, ${S.area.city} community watch, ${time(now())}`, r.weapons && '*Weapons seen*', r.text && `\n${r.text}`,
     r.people && `People: ${r.people}`, r.vehicle && `Vehicle: ${r.vehicle}`, r.direction && `Heading: ${r.direction}`,
-    f ? `\nLocation: https://maps.google.com/?q=${f}` : '\nLocation: not available',
+    r.street && `\nStreet: ${r.street}`,
+    f ? `${r.street ? '' : '\n'}${old ? `Last known location (${Math.round(age / 60)} min ago)` : r.street && !draft.moved ? 'Where the reporter is' : 'Location'}: https://maps.google.com/?q=${f}` : r.street ? 'Map location: not available' : '\nLocation: not available',
     `Report${r.photos ? ' and photos' : ''}: ${location.origin}/i/${r.token}`,
     `\nFrom: ${S.me.first} ${S.me.last}${on ? `, on patrol in ${on.name}` : ''}`
   ].filter(Boolean).join('\n');
@@ -112,6 +139,7 @@ function send(r) {
     <a class="button primary big" href="${url}" target="_blank" rel="noopener">Open WhatsApp again</a>
     ${files.length > 0 && navigator.canShare?.({ files }) && html`<button class="quiet big" data-r="share">Send the photos in WhatsApp too</button>`}
     <a class="button quiet big" href="tel:${S.config.security.phone}">${icon('phone')} Call ${S.config.security.name}</a>
+    ${r.type === 'emergency' && html`<a class="button quiet big" href="tel:10111">${icon('phone')} Call the police, 10111</a>`}
     <button class="quiet big" data-r="close">Done</button></div>`;
   draft.files = files;
   status();
@@ -142,13 +170,14 @@ el.addEventListener('submit', e => {
   e.preventDefault();
   const f = new FormData(e.target);
   if (!f.get('type')) { $('.types', el).scrollIntoView({ block: 'center' }); return toast('Choose what is happening first.', 'bad'); }
-  send({ token: draft.token, type: f.get('type'), text: f.get('text').trim(), people: f.get('people').trim(), vehicle: f.get('vehicle').trim(), direction: f.get('direction').trim(),
+  send({ token: draft.token, type: f.get('type'), text: f.get('text').trim(), street: f.get('street').trim(), people: f.get('people').trim(), vehicle: f.get('vehicle').trim(), direction: f.get('direction').trim(),
     inProgress: f.has('inProgress'), weapons: f.has('weapons'), photos: draft.photos.length, ...located() });
 });
 el.addEventListener('change', e => { if (e.target.dataset.r === 'photo') { addPhotos(e.target.files); e.target.value = ''; } });
 el.addEventListener('click', e => {
   const b = e.target.closest('[data-r]')?.dataset.r;
   if (b === 'close') closeReport();
-  if (b === 'emergency') send({ token: draft.token, type: 'emergency', text: '', inProgress: true, weapons: false, photos: draft.photos.length, ...located() });
+  if (b === 'emergency') sos();
+  if (b === 'now') draft.skip();
   if (b === 'share') navigator.share({ files: draft.files }).catch(() => {});
 });

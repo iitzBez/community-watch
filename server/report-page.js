@@ -27,7 +27,7 @@ export function reportPage(i, extra) {
   const { by, area, photos } = extra, pos = i.lat != null && i.lon != null ? `${i.lat.toFixed(6)},${i.lon.toFixed(6)}` : null;
   const rows = [
     ['Status', i.closed ? `Closed. ${i.outcome ?? ''}` : i.in_progress ? 'Happening now' : 'Open'], ['Weapons', i.weapons ? 'Weapons seen' : null], ['Section', area.sections.get(i.section_id)?.name],
-    ['People', i.people], ['Vehicle', i.vehicle], ['Heading', i.direction], ['Reported by', `${by}, ${area.file.name} community watch`]
+    ['Street', i.street], ['People', i.people], ['Vehicle', i.vehicle], ['Heading', i.direction], ['Reported by', `${by}, ${area.file.name} community watch`]
   ];
   return page(TYPES[i.type], `<p class="when">${when(i.created)}</p><h1>${E(TYPES[i.type])}</h1>${i.text && `<p class="text">${E(i.text)}</p>`}`
     + (pos ? `<a class="go" href="https://www.google.com/maps/dir/?api=1&amp;destination=${pos}">Get directions</a><p class="when">${pos}</p>` : '<p>No location was sent.</p>')

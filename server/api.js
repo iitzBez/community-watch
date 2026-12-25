@@ -233,7 +233,7 @@ const routes = [
     const photos = Object.groupBy(w.all('SELECT p.token, p.id FROM photos p JOIN incidents i ON i.token=p.token WHERE i.area=? ORDER BY p.created', u.area), p => p.token);
     return w.all('SELECT i.*, u.first, u.last, u.phone FROM incidents i JOIN users u ON u.id=i.user_id WHERE i.area=? ORDER BY i.created DESC LIMIT 100', u.area).map(i => {
       const mine = i.user_id === u.id;
-      return { token: i.token, section: i.section_id, type: i.type, typeName: TYPES[i.type], text: i.text, people: i.people, vehicle: i.vehicle, direction: i.direction, inProgress: !!i.in_progress, weapons: !!i.weapons,
+      return { token: i.token, section: i.section_id, type: i.type, typeName: TYPES[i.type], text: i.text, people: i.people, vehicle: i.vehicle, direction: i.direction, street: i.street, inProgress: !!i.in_progress, weapons: !!i.weapons,
         lat: i.lat, lon: i.lon, accuracy: i.accuracy, created: i.created, closed: i.closed, outcome: i.outcome,
         by: short(i), phone: u.coordinator ? i.phone : null, mine, canClose: !i.closed && (!!u.coordinator || mine), photos: (photos[i.token] ?? []).map(p => p.id) };
     });
@@ -244,9 +244,9 @@ const routes = [
     const photoOwner = w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', b.token)?.user_id;
     if (photoOwner && photoOwner !== u.id) throw notFound();
     const at = validFix({ ...b, accuracy: b.accuracy ?? 0 }) ? b : {};
-    const added = w.one(`INSERT INTO incidents(token,area,section_id,user_id,type,text,people,vehicle,direction,in_progress,weapons,lat,lon,accuracy,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    const added = w.one(`INSERT INTO incidents(token,area,section_id,user_id,type,text,people,vehicle,direction,street,in_progress,weapons,lat,lon,accuracy,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(token) DO NOTHING RETURNING id`, b.token, u.area, at.lat === undefined ? null : area(u).nearestSection(at.lat, at.lon, 150), u.id, b.type, clip(b.text, 2000) ?? '',
-      clip(b.people, 500), clip(b.vehicle, 300), clip(b.direction, 300), b.inProgress ? 1 : 0, b.weapons ? 1 : 0, at.lat ?? null, at.lon ?? null, at.accuracy ?? null, now());
+      clip(b.people, 500), clip(b.vehicle, 300), clip(b.direction, 300), clip(b.street, 200), b.inProgress ? 1 : 0, b.weapons ? 1 : 0, at.lat ?? null, at.lon ?? null, at.accuracy ?? null, now());
     if (added) w.sendArea(u.area, 'incident', b.token, true, u.id);
     return {};
   }, 'user'],

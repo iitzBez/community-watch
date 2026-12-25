@@ -71,9 +71,11 @@ details li { margin-bottom: 6px; }
 .brand b { display: block; font-size: 1.15rem; font-weight: 800; }
 .brand span { color: var(--soft); }
 #report { position: fixed; inset: 0; z-index: 2000; background: var(--bg); overflow: auto; }
-.sos { width: 100%; background: var(--red); color: #fff; flex-direction: column; gap: 0; padding: 14px; margin-bottom: 12px; }
-.sos b { font-size: 1.35rem; font-weight: 850; }
-.sos span { font-weight: 500; }
+/* Raised, with an edge that sinks when pressed, so it reads as a button and not a heading. */
+.sos, #sos { background: linear-gradient(#f04a55, #cf2434); color: #fff; font-weight: 850; border: 2px solid #ffffff59; box-shadow: 0 5px 0 #8d1522, 0 9px 18px #0006; transition: transform .08s, box-shadow .08s; }
+:is(.sos, #sos):active { transform: translateY(4px); box-shadow: 0 1px 0 #8d1522, 0 3px 8px #0006; }
+.sos { display: flex; width: 100%; font-size: 1.35rem; min-height: 64px; border-radius: 32px; margin-bottom: 14px; }
+.sos svg { width: 28px; height: 28px; } .soshint { text-align: center; }
 fieldset { border: 0; padding: 0; margin: 0 0 14px; }
 legend { font-weight: 650; font-size: .95rem; padding: 0; margin-bottom: 6px; }
 .types { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -108,6 +110,10 @@ body[data-view=map] #view { top: auto; max-height: 60%; background: none; paddin
 .dot.live { background: #58a700; min-width: 12px; height: 12px; padding: 0; }
 .account { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 12px; background: var(--panel); box-shadow: var(--shadow); }
 #testbar:not([hidden]) ~ #shell .account { top: 56px; }
+#sos { position: absolute; top: calc(12px + env(safe-area-inset-top)); right: 12px; z-index: 3; min-height: 50px; padding: 10px 18px 8px 14px; border-radius: 25px; font-size: 1.05rem; }
+#sos svg { width: 22px; height: 22px; }
+body:not([data-view=map]) #view > :is(h1, .offline) { margin-right: 164px; min-height: 48px; }
+#map .leaflet-top.leaflet-right { top: calc(74px + env(safe-area-inset-top)); }
 .card { background: var(--panel); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); overflow: auto; min-height: 0; }
 .card p:last-child { margin-bottom: 0; }
 .card.onduty { background: var(--lime); color: var(--on-lime); }

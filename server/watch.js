@@ -36,6 +36,8 @@ export class Watch extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(SCHEMA);
+    // Added after the first release, so databases that already exist need it too.
+    if (!this.all('PRAGMA table_info(incidents)').some(c => c.name === 'street')) this.sql.exec('ALTER TABLE incidents ADD COLUMN street TEXT');
     this.secret = this.one("SELECT value FROM settings WHERE name='secret'")?.value;
     if (!this.secret) this.all("INSERT INTO settings(name,value) VALUES('secret',?)", this.secret = randomHex(32));
 

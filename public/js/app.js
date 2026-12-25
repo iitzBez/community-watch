@@ -1,8 +1,8 @@
 import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural } from './core.js';
-import { getFix, follow, pretend } from './geo.js';
+import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, zoomTo, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
-import { openReport, flush } from './report.js';
+import { openReport, sos, flush } from './report.js';
 import { gate } from './gate.js';
 import { Hub } from './hub.js';
 
@@ -34,6 +34,7 @@ export async function enter() {
   joined = true;
   draw();
   initMap(pickSection);
+  warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
   zoomTo(S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
@@ -108,6 +109,12 @@ function following(on) {
     stopFollowing(); stopFollowing = null; showMe(null); wakeLock?.release().catch(() => {}); wakeLock = null;
   }
 }
+/** Keeps a recent position on this phone while the app is open, so SOS does not have to wait for GPS. Never asks for permission and sends nothing. */
+async function warmLocation() {
+  if (document.hidden || stopFollowing || pretend.mode !== 'real' || lastFix(45)) return;
+  const p = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
+  if (p?.state === 'granted') getFix().catch(() => {});
+}
 let lastSent = 0;
 async function sendFix(f) {
   showMe(f);
@@ -122,7 +129,7 @@ async function sendFix(f) {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return stopTalking();
   if (stopFollowing) navigator.wakeLock?.request('screen').then(l => wakeLock = l).catch(() => {});
-  if (joined) refreshAll();
+  if (joined) { refreshAll(); warmLocation(); }
 });
 
 // ================================================================ drawing
@@ -226,7 +233,7 @@ const views = {
         <p class="meta">${[i.section && section(i.section)?.name, `${day(i.created)} ${time(i.created)}`, `by ${i.by}`].filter(Boolean).join(' · ')}</p>
         ${(i.inProgress && !i.closed || i.weapons) && html`<p><strong>${[i.inProgress && !i.closed && 'Happening now', i.weapons && 'Weapons seen'].filter(Boolean).join('. ')}</strong></p>`}
         ${i.text && html`<p class="text">${i.text}</p>`}
-        ${[['People', i.people], ['Vehicle', i.vehicle], ['Heading', i.direction], ['Outcome', i.closed && i.outcome]].filter(x => x[1]).map(([k, v]) => html`<p><b>${k}:</b> ${v}</p>`)}
+        ${[['Street', i.street], ['People', i.people], ['Vehicle', i.vehicle], ['Heading', i.direction], ['Outcome', i.closed && i.outcome]].filter(x => x[1]).map(([k, v]) => html`<p><b>${k}:</b> ${v}</p>`)}
         ${i.photos.length > 0 && html`<div class="photos">${i.photos.map(p => html`<a href="/i/${i.token}/${p}" target="_blank"><img src="/i/${i.token}/${p}" alt="Photo of the incident" loading="lazy"></a>`)}</div>`}
         <div class="row">${i.lat != null && html`<button class="quiet small" data-act="show" data-id="${i.token}">${icon('map')} Show on map</button>`}
           ${i.phone && !i.mine && html`<a class="button quiet small" href="tel:${i.phone}">${icon('phone')} ${i.by}</a>`}
@@ -302,6 +309,7 @@ function pickSection(id) { S.section = id; if (id) delete ui.log[id]; S.view = '
 const actions = {
   reload: () => location.reload(),
   report: () => openReport(),
+  sos: () => sos(),
   pick: b => pickSection(b.dataset.id),
   unpick: () => pickSection(null),
   bookhere: b => { S.section = b.dataset.id; go('shifts'); },
