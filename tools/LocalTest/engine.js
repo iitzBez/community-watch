@@ -47,13 +47,27 @@ const ctx = {
     setAlarm(t) { clearTimeout(alarmTimer); ctx.alarmAt = t; alarmTimer = setTimeout(() => { ctx.alarmAt = null; watch.alarm(); }, Math.min(2 ** 31 - 1, t - Date.now())); },
     deleteAlarm() { clearTimeout(alarmTimer); ctx.alarmAt = null; }
   },
-  blockConcurrencyWhile(work) { return ctx.ready = work(); },
+  blockConcurrencyWhile(work) { return ctx.ready = work(); }, waitUntil() {},
   setWebSocketAutoResponse(pair) { auto = pair; }, getWebSocketAutoResponseTimestamp: s => s.pong,
   acceptWebSocket(s, tags) { s.tags = tags; accepted.add(s); },
   getWebSockets: tag => [...accepted].filter(s => tag === undefined || s.tags.includes(tag))
 };
 
-const env = { ...JSON.parse(document.getElementById('settings').textContent.replace(/^\s*\/\/.*$|\s\/\/ .*$/gm, '')).vars, TEST_MODE: 'true', SETUP_CODE: 'LOCALTEST1', DATA_KEY: 'only-for-tests-on-this-computer-0123456789' };
+// ---- Telegram: nothing leaves this computer. telegram.log shows what was sent; set telegram.fail to an answer to pretend an error.
+const realFetch = fetch, telegram = globalThis.telegram = { log: [], updates: [], fail: null };
+globalThis.fetch = async (url, options) => {
+  if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, options);
+  const method = String(url).split('/').pop(), fields = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body);
+  if (telegram.fail === 'offline') throw new TypeError('offline');
+  const fail = telegram.fail && method.startsWith('send') ? telegram.fail : null;
+  telegram.log.push({ method, fields, failed: !!fail });
+  if (fail?.once) telegram.fail = null;
+  if (fail) return Real.json({ ok: false, ...fail });
+  if (method === 'getUpdates' && fields.offset) telegram.updates = telegram.updates.filter(u => u.update_id >= fields.offset);
+  return Real.json({ ok: true, result: { getMe: { username: 'LocalTestBot' }, getUpdates: telegram.updates }[method] ?? { message_id: telegram.log.length } });
+};
+
+const env = { ...JSON.parse(document.getElementById('settings').textContent.replace(/^\s*\/\/.*$|\s\/\/ .*$/gm, '')).vars, TEST_MODE: 'true', SETUP_CODE: 'LOCALTEST1', TELEGRAM_TOKEN: '1:only-for-tests-on-this-computer-0123456789', DATA_KEY: 'only-for-tests-on-this-computer-0123456789' };
 let watch;
 env.WATCH = { idFromName: n => n, get: () => ({ fetch: async r => { await ctx.ready; return watch.fetch(r); } }) };
 const { default: worker, Watch } = await import('/__src/server/index.js');

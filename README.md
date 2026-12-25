@@ -63,7 +63,7 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 - **Check-in:** needs a booking for the current hour and a GPS position inside that section.
 - **Live location:** accepted only while checked in, sent only to members of that section, kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
 - **Radio and calls:** only between people who are checked in. Sound passes through the server and is not recorded.
-- **Reports:** WhatsApp opens with the text typed out, and the member presses send. WhatsApp links cannot carry photos, so the message holds a private link to a page with the photos and pin. Links work for 30 days.
+- **Reports:** the server sends them, with photos and buttons for directions and the full report, to a Telegram group through the watch's bot (`server/telegram.js`). It keeps trying for a day if Telegram does not answer. The token is the Cloudflare secret `TELEGRAM_TOKEN`; a coordinator connects the group under Profile, Manage members. An SOS counts down 5 seconds first, so a wrong tap can be cancelled. While no group is connected, WhatsApp opens with the text typed out instead. Report links work for 30 days.
 
 A GPS position sent by a phone can be faked by someone determined. That is why coordinator approval is on by default.
 
@@ -102,7 +102,7 @@ Halving keeps the old section ids, so it is also safe for an area in use, but ru
 
 ## Before real members join
 
-Set the security number, check with Bull Security how they want to receive reports, and have the privacy notice checked against POPIA. Cloudflare has no data centre in Africa for this kind of storage, so members' details are stored outside South Africa.
+Connect the Telegram group, decide who belongs in it, and have the privacy notice checked against POPIA. Cloudflare has no data centre in Africa for this kind of storage, so members' details are stored outside South Africa.
 
 ## Credits
 

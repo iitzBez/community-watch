@@ -34,7 +34,7 @@ export const store = {
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } }
 };
 
-/** The security company's number. Only signed-in members get it. */
+/** The number for WhatsApp reports. Only signed-in members get it, and only while no Telegram group is connected. */
 export const securityPhone = () => S.me?.security ?? S.config.security.phone ?? '';
 
 // ---- time, always shown in South African time

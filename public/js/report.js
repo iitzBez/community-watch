@@ -1,4 +1,4 @@
-// Incident reports. WhatsApp must open immediately, so the report and photos upload in the background.
+// Incident reports. The server passes them on to the Telegram group. WhatsApp is only used while no group is connected.
 import { S, $, html, icon, api, store, toast, section, now, time, securityPhone } from './core.js';
 import { getFix, lastFix } from './geo.js';
 import { tiles } from './map.js';
@@ -10,6 +10,7 @@ export const TYPES = {
 };
 const el = $('#report');
 let draft, map, marker;
+const telegram = () => S.me.telegram;
 const streetNames = () => [...new Set(S.area.streets.map(s => s.name))].sort();
 const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
@@ -20,7 +21,7 @@ export function openReport() {
   el.innerHTML = html`<form class="page" novalidate>
     <header><h1>Report an incident</h1><button type="button" class="iconbtn" data-r="close" aria-label="Close">${icon('close')}</button></header>
     <button type="button" class="sos" data-r="emergency">${icon('report')}<b>Tap for SOS</b></button>
-    <p class="hint soshint">In danger? This sends your location to ${sec.name} on WhatsApp, with no form to fill in.</p>
+    <p class="hint soshint">In danger? This sends your location and number to ${telegram() ? `${telegram()} on Telegram` : `${sec.name} on WhatsApp`}, with no form to fill in.</p>
     <p class="hint">Life in danger? Call <a href="tel:10111">10111</a> (police) or <a href="tel:112">112</a> from a cellphone. Keep your distance.</p>
     <fieldset class="types"><legend>What is happening?</legend>
       ${Object.entries(TYPES).map(([k, v]) => html`<label><input type="radio" name="type" value="${k}"><span>${v}</span></label>`)}</fieldset>
@@ -36,7 +37,7 @@ export function openReport() {
       <label>People<input name="people" maxlength="500" placeholder="How many, clothing, height"></label>
       <label>Vehicle<input name="vehicle" maxlength="300" placeholder="Make, colour, number plate"></label>
       <label>Which way did they go?<input name="direction" maxlength="300" placeholder="For example: towards Skilpad Road"></label></details>
-    <div class="sticky"><button class="danger big">Send on WhatsApp</button></div></form>`;
+    <div class="sticky"><button class="danger big">${telegram() ? 'Send report' : 'Send on WhatsApp'}</button></div></form>`;
   map = L.map('r-map', { attributionControl: true, zoomControl: true, scrollWheelZoom: false });
   map.attributionControl.setPrefix(false); tiles(map);
   const c = draft.fix ? [draft.fix.lat, draft.fix.lon] : S.area.boundary[0].reduce((a, p) => [a[0] + p[0] / S.area.boundary[0].length, a[1] + p[1] / S.area.boundary[0].length], [0, 0]);
@@ -94,23 +95,31 @@ function drawPhotos() {
 }
 
 // ---------------------------------------------------------------- SOS: one tap, no form
-/** Opens WhatsApp with a ready message and the current location. Never waits more than 5 s for GPS. */
+/** Sends an alert with the current location. Never waits more than 5 s. With Telegram nobody has to press send, so those 5 s are always there to cancel a wrong tap. */
 export async function sos() {
+  if (draft?.skip) return draft.skip(); // tapped again during the countdown
   if (!$('form', el)) draft = { token: newToken(), photos: [], moved: false }; // always a new alert, unless a report is being written
   el.hidden = false; document.body.classList.add('locked');
   const mine = draft, street = $('[name=street]', el)?.value.trim() ?? '';
   if (!mine.moved) mine.fix = lastFix(60);
-  if (!mine.fix) {
+  if (telegram() || !mine.fix) {
     map?.remove(); map = marker = null;
-    // no recent position yet
-    el.innerHTML = html`<div class="page done"><header><h1>Finding your location</h1></header><p>WhatsApp opens by itself in a few seconds.</p>
-      <button class="danger big" data-r="now">Send now without waiting</button><button class="quiet big" data-r="close">Cancel</button></div>`;
-    mine.fix = await new Promise(done => {
+    const end = Date.now() + 5000, left = () => Math.max(1, Math.ceil((end - Date.now()) / 1000));
+    el.innerHTML = html`<div class="page done"><header><h1>${telegram() ? html`Sending SOS in <span id="r-count">${left()}</span>` : 'Finding your location'}</h1></header>
+      <p>${telegram() ? `Your location and number go to ${telegram()} on Telegram and to all watch members.` : 'WhatsApp opens by itself in a few seconds.'}</p>
+      <button class="danger big" data-r="now">Send now</button><button class="quiet big" data-r="close">Cancel</button></div>`;
+    const tick = setInterval(() => { const c = $('#r-count'); if (c && draft === mine) c.textContent = left(); }, 200);
+    // Putting the phone away does not stop the alert: a hidden page may be paused, so send at once.
+    const hidden = () => { if (document.hidden) mine.skip?.(); };
+    if (telegram()) document.addEventListener('visibilitychange', hidden);
+    const found = await new Promise(done => {
       mine.skip = () => done(null);
       setTimeout(() => done(null), 5000);
-      getFix(f => { mine.best = f; if (f.accuracy <= 100) done(f); }).then(done, () => done(null));
-    }) ?? mine.best ?? lastFix(Infinity);
+      if (!mine.moved) getFix(f => { mine.best = f; if (!telegram() && f.accuracy <= 100) done(f); }).then(f => { mine.best = f; if (!telegram()) done(f); }, () => { if (!telegram()) done(null); });
+    });
+    clearInterval(tick); document.removeEventListener('visibilitychange', hidden); mine.skip = null;
     if (draft !== mine) return; // cancelled
+    if (!mine.moved) mine.fix = found ?? mine.best ?? lastFix(60) ?? mine.fix ?? lastFix(Infinity);
   }
   send({ token: mine.token, type: 'emergency', text: '', street, inProgress: true, weapons: false, photos: mine.photos.length, ...located() });
 }
@@ -133,12 +142,11 @@ function message(r) {
 const whatsapp = text => `https://wa.me/${securityPhone().replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 
 function send(r) {
+  if (telegram()) return sendTelegram(r);
   const url = whatsapp(message(r)), photos = draft.photos;
   // Must happen inside the tap, before any waiting, or phones block it.
   if (!window.open(url, '_blank')) location.href = url;
-  delete r.photos; r.by = S.me.id;
-  store.set('outbox', [...(store.get('outbox') ?? []), r]);
-  flush();
+  queue(r);
   map?.remove(); map = null;
   const files = photos.filter(p => p.blob).map((p, i) => new File([p.blob], `incident-${i + 1}.jpg`, { type: 'image/jpeg' }));
   el.innerHTML = html`<div class="page done"><header><h1>Press send in WhatsApp</h1></header>
@@ -151,6 +159,40 @@ function send(r) {
     <button class="quiet big" data-r="close">Done</button></div>`;
   draft.files = files;
   status();
+}
+/** Keeps the report on the phone until the server has it. "at" and "age" let the group see how old a late report or position is. */
+function queue(r) {
+  delete r.photos; r.by = S.me.id; r.at = now(); r.placed = draft.moved; r.age = draft.fix && !draft.moved ? Math.max(0, now() - draft.fix.at) : 0;
+  store.set('outbox', [...(store.get('outbox') ?? []), r]);
+  flush();
+}
+const queued = token => !!store.get('outbox')?.some(r => r.token === token);
+
+function sendTelegram(r) {
+  const mine = draft, from = Date.now(), sos = r.type === 'emergency', what = sos ? 'SOS' : 'report';
+  queue(r);
+  map?.remove(); map = marker = null;
+  el.innerHTML = html`<div class="page done"><div aria-live="assertive"><header><h1 id="r-title"></h1></header><p id="r-state"></p></div>
+    ${sos && html`<a class="button danger big" href="tel:112">${icon('phone')} Call 112</a><a class="button quiet big" href="tel:10111">${icon('phone')} Call the police, 10111</a>`}
+    <button class="quiet big" data-r="close">Done</button>${sos && html`<p class="hint">Sent by mistake, or safe again? Close it under Incidents and the group is told.</p>`}</div>`;
+  const show = (title, text) => { if ($('#r-title').textContent !== title) $('#r-title').textContent = title; if ($('#r-state').textContent !== text) $('#r-state').textContent = text; };
+  const states = {
+    phone: () => show(`Sending your ${what}`, S.online && navigator.onLine && Date.now() - from < 4000 ? 'One moment.' : `No connection. It is sent by itself as soon as you have signal, so keep the app open.${sos ? ' Call 112 now: that works on any network.' : ''}`),
+    waiting: () => show(`Sending your ${what}`, `All watch members have been alerted. ${telegram()} on Telegram has not confirmed it yet, and we keep trying.`),
+    sent: at => show(sos ? 'Your SOS was sent' : 'Report sent', `${telegram()} got it on Telegram at ${time(at)}. All watch members have been alerted.`),
+    off: () => show('Not sent to Telegram', `All watch members have been alerted in the app, but the Telegram group did not get it.${sos ? ' Call 112 now.' : ' Tell your coordinator.'}`),
+    lost: () => show(`Your ${what} was not saved`, sos ? 'Call 112 now.' : 'Please report it again.')
+  };
+  states.phone();
+  (async () => {
+    while (draft === mine) {
+      const got = queued(r.token) ? { state: 'phone' } : await api(`/incidents/${r.token}/sent`).catch(e => ({ state: e.status === 404 ? 'lost' : 'phone' }));
+      if (draft !== mine) return;
+      states[got.state](got.at);
+      if (!['phone', 'waiting'].includes(got.state)) return;
+      await new Promise(next => setTimeout(next, 1500));
+    }
+  })();
 }
 function status() {
   const p = $('#r-status'); if (!p) return;
@@ -165,7 +207,7 @@ export async function flush() {
   try {
     for (let r; (r = store.get('outbox')?.[0]);) {
       // One left behind by someone else who used this phone must not go out under this member's name.
-      try { if (!r.by || r.by === S.me.id) await api('/incidents', r, { keepalive: true }); }
+      try { if (!r.by || r.by === S.me.id) await api('/incidents', { ...r, delay: r.at ? now() - r.at : 0 }, { keepalive: true }); }
       catch (e) { if (!e.status || e.status >= 500 || e.status === 429 || e.status === 401) break; toast(`A report was not saved: ${e.message}`, 'bad'); }
       store.set('outbox', store.get('outbox').filter(x => x.token !== r.token));
     }
@@ -187,6 +229,6 @@ el.addEventListener('click', e => {
   const b = e.target.closest('[data-r]')?.dataset.r;
   if (b === 'close') onClose();
   if (b === 'emergency') sos();
-  if (b === 'now') draft.skip();
+  if (b === 'now') draft.skip?.();
   if (b === 'share') navigator.share({ files: draft.files }).catch(() => {});
 });

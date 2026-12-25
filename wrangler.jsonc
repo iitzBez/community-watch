@@ -1,4 +1,4 @@
-// Cloudflare settings. The setup code and DATA_KEY are secrets and are not in this file.
+// Cloudflare settings. SETUP_CODE, DATA_KEY and TELEGRAM_TOKEN are secrets and are not in this file.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "community-watch",
@@ -9,6 +9,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Watch"] }],
   "observability": { "enabled": true },
   "vars": {
+    // Only used for WhatsApp reports while no Telegram group is connected.
     "SECURITY_NAME": "Bull Security",
     "SECURITY_WHATSAPP": "+27843066125", // test number, not Bull Security's
     "SECURITY_NUMBER_IS_TEST": "true",

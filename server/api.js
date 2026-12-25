@@ -1,6 +1,7 @@
 // Everything the app asks for over /api, plus the public report page under /i.
 import { areas } from './areas.js';
 import { reportPage, TYPES } from './report-page.js';
+import * as telegram from './telegram.js';
 import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
@@ -47,7 +48,9 @@ const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
 const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id),
-  security: u.status === 'active' && !u.temp ? w.env.SECURITY_WHATSAPP : null });
+  ...(u.status === 'active' && !u.temp && contact(w, u)) });
+/** Where reports go: the Telegram group, or WhatsApp for as long as no group is connected. */
+const contact = (w, u) => { const g = telegram.group(w, u.area); return g ? { telegram: g.title } : { security: w.env.SECURITY_WHATSAPP }; };
 const dutyDto = d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
 function goodFix(w, f) {
   if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
@@ -172,6 +175,7 @@ const routes = [
     await confirm(w, u, b.password, 'Your password is wrong.');
     w.endPatrol(u.id);
     w.ctx.storage.transactionSync(() => {
+      w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE user_id=?)', u.id);
       for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
       for (const table of ['members', 'bookings', 'patrols', 'incidents']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
       w.all('DELETE FROM users WHERE id=?', u.id);
@@ -280,7 +284,7 @@ const routes = [
         by: w.name(i.user_id), phone: u.coordinator ? w.people.get(i.user_id).phone : null, mine, canClose: !i.closed && (!!u.coordinator || mine), photos: (photos[i.token] ?? []).map(p => p.id) };
     });
   }],
-  // The phone chooses the token, so the WhatsApp link is ready before the report has uploaded and a resend is harmless.
+  // The phone chooses the token, so photos can upload before the report and a resend is harmless.
   ['POST', '/api/incidents', ACTIVE, ({ w, u, b }) => {
     if (!TOKEN.test(b.token) || !Object.hasOwn(TYPES, b.type)) throw new Fail('Choose what kind of incident this is.');
     const photoOwner = w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', b.token)?.user_id;
@@ -290,9 +294,19 @@ const routes = [
     const added = w.one(`INSERT INTO incidents(token,area,section_id,user_id,type,text,people,vehicle,direction,street,in_progress,weapons,lat,lon,accuracy,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(token) DO NOTHING RETURNING id`, b.token, u.area, at.lat === undefined ? null : area(u).nearestSection(at.lat, at.lon, 150), u.id, b.type, clip(b.text, 2000) ?? '',
       clip(b.people, 500), clip(b.vehicle, 300), clip(b.direction, 300), clip(b.street, 200), b.inProgress ? 1 : 0, b.weapons ? 1 : 0, at.lat ?? null, at.lon ?? null, at.accuracy ?? null, now());
-    if (added) w.sendArea(u.area, 'incident', b.token, true, u.id);
+    if (added) {
+      w.sendArea(u.area, 'incident', b.token, true, u.id);
+      telegram.enqueue(w, u.area, b.token, 'report', b);
+      for (const { id } of w.all('SELECT id FROM photos WHERE token=? ORDER BY created', b.token)) telegram.enqueue(w, u.area, b.token, 'photo', { ref: id });
+    }
     return {};
   }, 'user'],
+  // Tells the reporter whether Telegram has the report: sent, waiting, or off when it will not be sent.
+  ['GET', '/api/incidents/:token/sent', ACTIVE, ({ w, u, p }) => {
+    const i = w.one('SELECT sent FROM incidents WHERE token=? AND user_id=?', p.token, u.id);
+    if (!i) throw notFound();
+    return { state: i.sent ? 'sent' : telegram.waiting(w, p.token) ? 'waiting' : 'off', at: i.sent };
+  }],
   ['POST', '/api/incidents/:token/photos', ACTIVE, async ({ w, u, p, request }) => {
     if (!TOKEN.test(p.token)) throw notFound();
     const size = Number(request.headers.get('Content-Length') ?? NaN);
@@ -310,14 +324,37 @@ const routes = [
       w.all('INSERT INTO photo_data(id,data) VALUES(?,?)', id, data);
       w.all('INSERT INTO photos(id,token,user_id,type,created) VALUES(?,?,?,?,?)', id, p.token, u.id, type, now());
     });
-    if (report) w.sendArea(u.area, 'incident', p.token, false, u.id); else w.schedule();
+    if (w.one('SELECT 1 FROM incidents WHERE token=?', p.token)) { w.sendArea(u.area, 'incident', p.token, false, u.id); telegram.enqueue(w, u.area, p.token, 'photo', { ref: id }); } else w.schedule();
     return { id };
   }, 'user'],
   ['POST', '/api/incidents/:token/close', ACTIVE, ({ w, u, p, b }) => {
     if (!w.one('UPDATE incidents SET closed=?, outcome=? WHERE token=? AND area=? AND closed IS NULL AND (user_id=? OR ?) RETURNING id', now(), clip(b.outcome, 500), p.token, u.area, u.id, u.coordinator)) throw notFound();
     w.sendArea(u.area, 'incident', p.token, false, u.id);
+    if (w.one('SELECT sent FROM incidents WHERE token=?', p.token).sent || telegram.waiting(w, p.token)) telegram.enqueue(w, u.area, p.token, 'closed', { ref: u.id });
     return {};
   }],
+
+  // ---------------------------------------------------------------- Telegram group. The password is asked, because this decides who sees every report.
+  ['GET', '/api/coordinator/telegram', COORDINATOR, ({ w, u }) => telegram.linkState(w, u.area)],
+  ['POST', '/api/coordinator/telegram/start', COORDINATOR, async ({ w, u, b }) => {
+    await confirm(w, u, b.password, 'Your password is wrong.');
+    if (!w.user(u.id)?.coordinator) throw notFound();
+    return telegram.startLink(w, u.area);
+  }, 'user'],
+  ['POST', '/api/coordinator/telegram/finish', COORDINATOR, async ({ w, u, url }) => {
+    await telegram.finishLink(w, u.area, url.origin);
+    w.audit(u.id, u.id, 'telegram');
+    w.sendArea(u.area, 'me');
+    return telegram.linkState(w, u.area);
+  }, 'user'],
+  ['POST', '/api/coordinator/telegram/off', COORDINATOR, async ({ w, u, b }) => {
+    await confirm(w, u, b.password, 'Your password is wrong.');
+    if (!w.user(u.id)?.coordinator) throw notFound();
+    telegram.unlink(w, u.area);
+    w.audit(u.id, u.id, 'telegram-off');
+    w.sendArea(u.area, 'me');
+    return telegram.linkState(w, u.area);
+  }, 'user'],
 
   // ---------------------------------------------------------------- coordinators
   ['GET', '/api/coordinator/members', COORDINATOR, ({ w, u }) => {
@@ -364,7 +401,7 @@ const routes = [
     return { password };
   }],
 
-  // ---------------------------------------------------------------- page the security company opens from WhatsApp (no sign-in, unguessable link, 30 days)
+  // ---------------------------------------------------------------- page behind the link in a sent report (no sign-in, unguessable link, 30 days)
   ['GET', '/i/:token', OPEN, ({ w, p }) => {
     const i = findReport(w, p.token);
     return reportPage(i, i && { by: w.name(i.user_id), area: areas.get(i.area), photos: w.all('SELECT id FROM photos WHERE token=? ORDER BY created', i.token).map(x => x.id) });

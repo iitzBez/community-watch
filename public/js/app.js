@@ -7,7 +7,7 @@ import { gate, gateBack } from './gate.js';
 import { Hub } from './hub.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
-const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, tab: 'pending' };
+const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, tab: 'pending', telegram: null, link: null };
 const view = $('#view');
 
 // ================================================================ start-up
@@ -287,7 +287,7 @@ const views = {
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li>
-        <li><div>${S.config.security.name}${S.config.security.isTest && ' (test number)'}</div><a class="button quiet small" href="tel:${securityPhone()}">Call</a></li></ul>
+        ${!m.telegram && html`<li><div>${S.config.security.name}${S.config.security.isTest && ' (test number)'}</div><a class="button quiet small" href="tel:${securityPhone()}">Call</a></li>`}</ul>
       <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, only with members of that section, and is never stored.</p>
       <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
   },
@@ -306,10 +306,25 @@ const views = {
         ${act(m, 'password', 'Reset password')}`}</div></article>`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
     return html`<h1>Members</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
+      ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<h2>${v} (${l.length})</h2>${l.map(card)}`; })}
-      ${ui.audit?.length > 0 && html`<h2>Coordinator actions</h2><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${a.what !== 'setup' && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul>`}`;
+      ${ui.audit?.length > 0 && html`<h2>Coordinator actions</h2><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul>`}`;
   }
 };
+
+/** Where the watch's bot sends reports. Everyone in that group sees them. */
+function telegramCard() {
+  const t = ui.telegram, l = ui.link;
+  if (!t.token) return html`<article class="member"><p>Not set up yet. Save the bot's token in Cloudflare as a secret named TELEGRAM_TOKEN, then reload this page. Until then reports open in WhatsApp.</p></article>`;
+  if (l) return html`<article class="member"><p>Open Telegram with one of these buttons and confirm there. Then come back here.</p>
+    <div class="stack"><a class="button primary big" href="${l.group}" target="_blank" rel="noopener">Choose a group</a><a class="button quiet big" href="${l.me}" target="_blank" rel="noopener">Send reports only to me</a>
+      <button class="primary big" data-act="tgfinish">I have done that</button><button class="quiet big" data-act="tgcancel">Cancel</button></div>
+    <details><summary>The bot is already in the group</summary><p>Send this message in the group:</p><p class="text"><code>${l.command}</code></p></details></article>`;
+  return html`<article class="member"><p>${t.title ? html`Reports and SOS alerts go to <b>${t.title}</b>.` : 'No group is connected yet, so reports open in WhatsApp.'}</p>
+    ${t.title && html`<p class="hint">Everyone in that chat sees the reports, photos and the reporter's name. An SOS also shows their number.</p>`}
+    ${t.problem && html`<p class="warn">The last report did not arrive. ${t.problem}</p>`}
+    <div class="row"><button class="${t.title ? 'quiet' : 'primary'} small" data-act="tgstart">${t.title ? 'Choose another group' : 'Connect a group'}</button>${t.title && html`<button class="quiet small" data-act="tgoff">Disconnect</button>`}</div></article>`;
+}
 
 /** Shown over the map while choosing a section to book, so members can see where they would walk. */
 function chooseCard(id) {
@@ -406,8 +421,9 @@ function go(v) {
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited();
 }
-const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code' };
-const loadMembers = async () => { ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
+const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram' };
+const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
+const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
 function pickSection(id) {
   if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
   here.scroll = view.scrollTop;
@@ -478,11 +494,21 @@ const actions = {
     const r = await ask({ title: 'Delete your account?', text: 'This removes your details, shifts, patrols, reports and photos. It cannot be undone.', ok: 'Delete account', danger: true, fields: [{ name: 'password', label: 'Your password', type: 'password', autocomplete: 'current-password' }] });
     if (r) { await api('/me/delete', r); clearAndReload(); }
   },
+  tgstart: async () => {
+    const r = await ask({ title: 'Connect a Telegram group?', text: 'Everyone in that group will see all reports, with photos and names.', ok: 'Continue', fields: myPassword });
+    if (r) { ui.link = await api('/coordinator/telegram/start', r); draw(); }
+  },
+  tgcancel: () => { ui.link = null; draw(); },
+  tgfinish: async () => { ui.telegram = await api('/coordinator/telegram/finish', {}); ui.link = null; await loadMembers(); toast(`Connected. Reports now go to ${ui.telegram.title}.`); },
+  tgoff: async () => {
+    const r = await ask({ title: 'Disconnect Telegram?', text: 'Reports open in WhatsApp again, and the member has to press send there.', ok: 'Disconnect', danger: true, fields: myPassword });
+    if (r) { await api('/coordinator/telegram/off', r); await loadMembers(); }
+  },
   member: async b => {
     const m = ui.members.find(m => m.id === b.dataset.id), what = b.dataset.do, name = `${m.first} ${m.last}`;
     const sure = { reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members and see addresses and numbers.'],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
-    const fields = ['password', 'promote'].includes(what) ? [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }] : [];
+    const fields = ['password', 'promote'].includes(what) ? myPassword : [];
     const answer = sure && await ask({ title: sure[0], text: sure[1], ok: 'Yes, continue', danger: what !== 'promote', fields });
     if (sure && !answer) return;
     const r = await api(`/coordinator/members/${m.id}/${what}`, answer || {});
