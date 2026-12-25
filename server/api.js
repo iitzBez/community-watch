@@ -1,5 +1,5 @@
 // Everything the app asks for over /api, plus the public report page under /i.
-import { areas } from './areas.js';
+import { areas, wardsIn, findWard } from './areas.js';
 import { reportPage, TYPES } from './report-page.js';
 import * as telegram from './telegram.js';
 import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
@@ -43,7 +43,8 @@ async function confirm(w, u, password, message) {
 const visitor = (w, request) => w.lookup(network(request.headers.get('CF-Connecting-IP')));
 
 const setting = (w, name) => Number(w.env[name]);
-const setupOpen = w => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users WHERE coordinator=1 LIMIT 1');
+/** The setup code works in each ward until that ward has its first coordinator. */
+const setupOpen = (w, ward) => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users WHERE coordinator=1 AND area=? LIMIT 1', ward);
 const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
@@ -80,10 +81,12 @@ const OPEN = null, ANY = { active: false }, ACTIVE = {}, COORDINATOR = { coordin
 const routes = [
   ['GET', '/api/config', OPEN, ({ w }) => ({
 
-    setup: setupOpen(w), encrypted: !!w.vault, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
-    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city }))
+    encrypted: !!w.vault, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
+    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city, province: file.province, setup: setupOpen(w, file.id) }))
   })],
   ['GET', '/api/areas/:id', OPEN, ({ p }) => { if (!areas.has(p.id)) throw notFound(); return areas.get(p.id).file; }],
+
+  ['GET', '/api/streets', OPEN, ({ url }) => [...new Set(wardsIn(url.searchParams.get('province'), url.searchParams.get('city')).flatMap(a => a.file.streets.map(s => s.name)))].sort()],
 
   // ---------------------------------------------------------------- accounts
   ['POST', '/api/signup', OPEN, async ({ w, b, request }) => {
@@ -93,14 +96,16 @@ const routes = [
     if (!house || house.length > 40 || street.length < 2 || street.length > 80) throw new Fail('Enter your house number and street.');
     goodPassword(b.password, { first, last, street });
     if (b.consent !== true) throw new Fail('Please accept the code of conduct and privacy notice.');
-    if (!areas.has(b.area)) throw new Fail('Choose your area.');
-    const match = areas.get(b.area).file.streets.find(s => s.name.toLowerCase() === street.toLowerCase())?.name;
+    const wards = wardsIn(b.province, b.city), named = a => a.file.streets.find(s => s.name.toLowerCase() === street.toLowerCase())?.name;
+    if (!wards.length) throw new Fail('Choose your province and city.');
+    // For now the first ward that has this street. The location check settles it, because a street name can occur in more than one ward.
+    const ward = wards.find(named) ?? wards[0], match = named(ward);
     // Limits joining in bulk, and trying number after number to find out who is a member.
     const from = await visitor(w, request), made = `joined ${from}`, taken = `taken ${from}`;
     if (w.tries(made) >= 30 || w.tries(taken) >= 5) throw new Fail('Too many tries from this connection. Try again in an hour.', 429);
     const id = randomHex(16), details = { first, last, phone: number, house, street: match ?? street }, c = await w.columns(id, details), pass = await w.hashPassword(b.password);
     const row = w.one(`INSERT INTO users(id,area,first,last,phone,pass,stamp,house,street,sealed,street_listed,status,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,'unverified',?)
-      ON CONFLICT(phone) DO NOTHING RETURNING *`, id, b.area, c.first, c.last, c.phone, pass, randomHex(12), c.house, c.street, c.sealed, match ? 1 : 0, now());
+      ON CONFLICT(phone) DO NOTHING RETURNING *`, id, ward.file.id, c.first, c.last, c.phone, pass, randomHex(12), c.house, c.street, c.sealed, match ? 1 : 0, now());
     if (!row) { w.addTry(taken, 3600); throw new Fail('There is already an account with this number. Sign in instead.', 409); }
     w.addTry(made, 3600);
     w.people.set(id, details);
@@ -143,17 +148,18 @@ const routes = [
   // Verification: the phone must be at the home address given at sign-up.
   ['POST', '/api/me/verify', ANY, ({ w, u, b }) => {
     if (u.status !== 'unverified') return meDto(w, u);
-    const f = goodFix(w, b), distance = u.street_listed ? area(u).distanceToStreet(u.street, f.lat, f.lon) : null;
-    if (distance === null && !area(u).contains(f.lat, f.lon)) throw new Fail(`You are not inside ${area(u).file.name}. Try again when you are at home.`);
-    if (distance > setting(w, 'HOME_MAX_DISTANCE_METRES')) throw new Fail(`You are about ${metres(distance)} from ${u.street}. Try again when you are at home.`);
+    const f = goodFix(w, b), within = setting(w, 'HOME_MAX_DISTANCE_METRES'), ward = findWard(area(u), u.street, f.lat, f.lon, within), listed = ward.hasStreet(u.street);
+    const distance = listed ? ward.distanceToStreet(u.street, f.lat, f.lon) : null;
+    if (distance === null && !ward.contains(f.lat, f.lon)) throw new Fail(`You are not in a part of ${ward.file.city} that has a watch on this app. Try again when you are at home.`);
+    if (distance > within) throw new Fail(`You are about ${metres(distance)} from ${u.street}. Try again when you are at home.`);
     // An address that is not on the map always needs a person to look at it.
-    const status = w.env.REQUIRE_APPROVAL !== 'false' || !u.street_listed ? 'pending' : 'active';
-    return meDto(w, w.full(w.one('UPDATE users SET status=?, gps_distance=?, gps_accuracy=?, gps_at=? WHERE id=? RETURNING *', status, distance, f.accuracy, now(), u.id)));
+    const status = w.env.REQUIRE_APPROVAL !== 'false' || !listed ? 'pending' : 'active';
+    return meDto(w, w.full(w.one('UPDATE users SET area=?, street_listed=?, status=?, gps_distance=?, gps_accuracy=?, gps_at=? WHERE id=? RETURNING *', ward.file.id, listed ? 1 : 0, status, distance, f.accuracy, now(), u.id)));
   }, 'user'],
 
   ['POST', '/api/me/coordinator', ANY, async ({ w, u, b }) => {
     const right = await sameText(text(b.value).toUpperCase(), text(w.env.SETUP_CODE).toUpperCase());
-    if (!right || !setupOpen(w) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
+    if (!right || !setupOpen(w, u.area) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
     w.audit(u.id, u.id, 'setup');
     return meDto(w, w.full(w.one("UPDATE users SET coordinator=1, status='active' WHERE id=? RETURNING *", u.id)));
   }, 'auth'],

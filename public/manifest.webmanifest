@@ -2,11 +2,13 @@
   "name": "Watch It",
   "short_name": "Watch It",
   "start_url": "/",
+  "id": "/",
   "display": "standalone",
   "background_color": "#15121f",
   "theme_color": "#15121f",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
-  ]
+  ],
+  "related_applications": [{ "platform": "webapp", "url": "https://community-watch.ryanbez12.workers.dev/manifest.webmanifest" }]
 }

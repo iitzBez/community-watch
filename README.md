@@ -1,12 +1,12 @@
 # Watch It
 
-Web app for neighbourhood patrols, starting with Monument Park (Ward 42), Pretoria. It runs on Cloudflare's free plan.
+Web app for neighbourhood patrols, starting with Ward 42 in Pretoria, Gauteng. It runs on Cloudflare's free plan.
 
 | Folder | What it is |
 | --- | --- |
 | `public/` | The app itself: plain HTML, CSS and JavaScript with no build step |
 | `server/` | The server, a Cloudflare Worker. `watch.js` holds the database, live positions, radio and calls in one Durable Object; `api.js` has the rules |
-| `areas/` | One file per watch area: boundary, streets and sections |
+| `areas/` | One file per ward: province, city, boundary, streets and sections |
 | `tools/` | `AreaBuilder` makes area files, `LocalTest` runs the app on this computer |
 
 ## Putting it live
@@ -82,21 +82,23 @@ Limits reset at 02:00 South African time. Going over one causes errors until the
 - 100,000 requests a day. Twenty live messages count as one, so that is about 55 hours of non-stop talking on the radio.
 - 1 GB of storage. New photos are refused at 900 MB so that bookings and reports keep working.
 
-## Adding another area
+## Adding another ward
 
 Find the boundary on openstreetmap.org and note its relation number, then:
 
 ```powershell
-dotnet run -c Release --project tools\AreaBuilder -- 3598529 w42 "Monument Park (Ward 42)" Pretoria areas\w42.json
+dotnet run -c Release --project tools\AreaBuilder -- 3598529 w42 "Ward 42" Pretoria Gauteng areas\w42.json
 ```
 
-Use a new id, name and file for each area, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Then halve them, so older people and children can manage the walk (about 2 km each):
+The words after the numbers are the ward, its city and its province. Spell the city and province the same way every time, because wards are grouped by them. Use a new id, name and file for each ward, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Then halve them, so older people and children can manage the walk (about 2 km each):
 
 ```powershell
 dotnet run -c Release --project tools\AreaBuilder -- --halve areas\w42.json
 ```
 
 Halving keeps the old section ids, so it is also safe for an area in use, but run it only once. Section names come from the nearest suburb and can be edited in the file. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
+
+Every ward has its own sections, members, coordinators, radio, reports and Telegram group. People choose their province and city when they join, and the app finds their ward from their street and the location check at home. Members only see the ward they live in. To give a new ward its first coordinator, make sure that the secret `SETUP_CODE` exists in Cloudflare: that person joins, does the location check at home and enters the code. It stops working for a ward as soon as that ward has a coordinator. Then they connect the Telegram group of their own ward.
 
 ## Before real members join
 

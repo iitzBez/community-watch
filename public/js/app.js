@@ -1,9 +1,10 @@
-import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, streetName, plural } from './core.js';
+import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, centreOn, zoomTo, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
+import { offerInstall } from './install.js';
 import { Hub } from './hub.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
@@ -17,6 +18,7 @@ async function boot() {
   try { S.me = await api('/me'); store.set('me', S.me); }
   catch (e) { S.me = e.status === 0 || e.status >= 500 ? store.get('me') : null; if (!S.me) store.set('me', null); }
   await enter();
+  offerInstall();
 }
 
 /** Shows the right screen for the member's status. Called again whenever that status changes. */
@@ -226,7 +228,7 @@ const views = {
       ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}</div>
         <button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></li>`)}</ul>`}
       <h2>Book a shift</h2>
-      <p class="label">Section</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
+      <p class="label">Section in ${S.area.name}</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
       ${ui.slots ? html`<ul class="slots">${slots.map(s => {
         const own = s.people.find(p => p.me), full = !own && s.people.length >= S.config.maxPerSlot, busyElsewhere = !own && S.bookings.some(b => b.start === s.start);
@@ -241,9 +243,9 @@ const views = {
   sections() {
     const mine = S.me.sections, id = shiftSection();
     const row = s => html`<li data-find="${`${s.number} ${s.name} ${streetNames(s.id)}`.toLowerCase()}"><button data-act="choose" data-id="${s.id}" ${s.id === id ? html`aria-current="true"` : ''}>${tag(s.id)}<span><b>${s.name}</b><small>${streetNames(s.id)}</small></span></button></li>`;
-    const group = (title, list) => list.length > 0 && html`<section><h2>${title}</h2><ul class="choices">${list.map(row)}</ul></section>`;
+    const group = (title, list) => list.length > 0 && html`<section><h3>${title}</h3><ul class="choices">${list.map(row)}</ul></section>`;
     return html`<h1>Choose a section</h1><label>Find a street or section<input id="find" type="search" autocomplete="off" enterkeyhint="search"></label>
-      ${group('Your sections', S.area.sections.filter(s => mine.includes(s.id)))}${group(mine.length ? 'Other sections' : 'All sections', S.area.sections.filter(s => !mine.includes(s.id)))}
+      <section class="ward"><header><p>${S.area.province && html`${S.area.province} <i>›</i> `}${S.area.city} <i>›</i></p><h2>${S.area.name}</h2><span>${plural(S.area.sections.length, 'section')}</span></header>${group('Your sections', S.area.sections.filter(s => mine.includes(s.id)))}${group(mine.length ? 'Other sections' : 'All sections', S.area.sections.filter(s => !mine.includes(s.id)))}</section>
       <p id="nofind" hidden>No street or section matches. Check the spelling, or try part of the name.</p>`;
   },
 
@@ -283,7 +285,7 @@ const views = {
     const m = S.me;
     return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
       ${m.coordinator && html`<button class="primary big" data-go="coordinator">Manage members</button>`}
-      <h2>Your sections</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
+      <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
@@ -308,7 +310,7 @@ const views = {
         ${m.status === 'suspended' && act(m, 'reinstate', 'Reinstate')}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
         ${act(m, 'password', 'Reset password')}`}</div>`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
-    return html`<h1>Members</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
+    return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<section><h2>${v} (${l.length})</h2><div class="people">${l.map(row)}</div></section>`; })}
@@ -334,7 +336,7 @@ function telegramCard() {
 /** Shown over the map while choosing a section to book, so members can see where they would walk. */
 function chooseCard(id) {
   const s = section(id);
-  return html`<section class="card"><header>${tag(id)}<h1>${s.name}</h1></header>
+  return html`<section class="card"><header>${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1></header>
     <p>The highlighted streets are your walk, ${(s.length / 1000).toFixed(1)} km. Tap another number to compare.</p>
     <details><summary>Street names</summary><p>${streetNames(id)}</p></details>
     <button class="primary big" data-act="confirm">Choose this section</button><button class="quiet big" data-act="another">Back to the list</button></section>`;
@@ -343,7 +345,7 @@ function chooseCard(id) {
 function sectionCard(id) {
   const s = section(id), st = S.stats[id] ?? {}, log = ui.log[id];
   if (st.mine && !log) loadLog(id);
-  return html`<section class="card"><header>${tag(id)}<h1>${s.name}</h1><button class="iconbtn" data-act="unpick" aria-label="Close">${icon('close')}</button></header>
+  return html`<section class="card"><header>${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1><button class="iconbtn" data-act="unpick" aria-label="Close">${icon('close')}</button></header>
     <p>${plural(streetsOf(id).length, 'street')}, ${(s.length / 1000).toFixed(1)} km to walk. ${plural(st.members ?? 0, 'member')}, ${st.onDuty ? `${st.onDuty} on patrol now` : 'nobody on patrol now'}. ${st.bookedHours ?? 0} of the next 24 hours booked.</p>
     <div class="row"><button class="primary" data-act="bookhere" data-id="${id}">Book a shift</button>${!st.mine && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
     <details><summary>Streets and when they were last walked</summary><ul class="streets">${streetsOf(id).map(x => html`<li><span>${streetName(x)}</span><span>${S.walked[x.id] ? ago(S.walked[x.id]) : 'Not yet'}</span></li>`)}</ul></details>
@@ -387,6 +389,7 @@ onReportClose(() => { leaving = true; history.back(); });
 addEventListener('popstate', async e => {
   if (!joined) return gateBack(e.state?.gate);
   const p = { view: 'map', section: null, ...e.state }, stay = () => history.pushState(here, '');
+  if ($('#install').open) { stay(); return $('#install').close(); }
   if ($('#dialog').open) { stay(); return $('#dialog').close(''); }
   if (quitting) return stopQuitting();
   if (e.state?.quit) {
@@ -546,6 +549,7 @@ function findSection(text) {
   const digits = text.replace(/[\s\-()]/g, '').replace(/^(\+27|0027|27(?=\d{9}$))/, '0'), number = /^\d{3,}$/.test(digits); // part of a cellphone number, however it is written
   view.querySelectorAll('[data-find]').forEach(li => { li.hidden = !(number && li.dataset.phone?.includes(digits)) && !words.every(w => /^\d+$/.test(w) ? li.dataset.find.split(' ').includes(w) : li.dataset.find.includes(w)); });
   view.querySelectorAll('.choices, .people').forEach(list => { list.parentElement.hidden = !list.querySelector('[data-find]:not([hidden])'); });
+  view.querySelectorAll('.ward').forEach(w => { w.hidden = !w.querySelector('[data-find]:not([hidden])'); });
   $('#nofind').hidden = !!view.querySelector('[data-find]:not([hidden])');
 }
 setInterval(() => { if (joined && S.view === 'map' && !document.hidden) { draw(); drawMap(); } }, 20000);

@@ -9,3 +9,4 @@ data/
 .vs/
 # Earlier version of the server, kept on this computer only
 old-dotnet-server/
+demo/

@@ -106,21 +106,29 @@ function sendOne(w, m, i, g) {
     return photo ? call(w, 'sendPhoto', { chat_id: g.chat, disable_notification: true, ...reply }, photo) : null;
   }
   const text = m.kind === 'closed' ? closedText(w, m, i) : reportText(w, m, i);
-  const links = [i.lat != null && { text: 'Get directions', url: `https://www.google.com/maps/dir/?api=1&destination=${i.lat.toFixed(6)},${i.lon.toFixed(6)}` }, { text: 'Open report', url: `${g.origin}/i/${i.token}` }].filter(Boolean);
-  return call(w, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, ...(m.kind === 'report' && { reply_markup: { inline_keyboard: [links] } }) });
+  const links = [i.lat != null && { text: '📍 Get directions', url: `https://www.google.com/maps/dir/?api=1&destination=${i.lat.toFixed(6)},${i.lon.toFixed(6)}` }, { text: '📄 Open report', url: `${g.origin}/i/${i.token}` }].filter(Boolean);
+  return call(w, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, ...(m.kind === 'report' && { reply_markup: { inline_keyboard: links.map(l => [l]) } }) });
 }
 function reportText(w, m, i) {
   const u = w.people.get(i.user_id), who = `${u.first} ${u.last}`, sos = i.type === 'emergency', area = areas.get(i.area), duty = w.onDuty(i.user_id), min = s => Math.round(s / 60);
   const where = i.lat == null ? 'Location: not available' : m.placed ? 'Location: pin placed by the reporter'
     : m.age > 120 ? `Location: last known, from ${min(m.age)} min before the report` : `Location: where the reporter was, accurate to ${Math.round(i.accuracy ?? 0)} m`;
-  return [
-    sos ? `🚨 <b>SOS: ${E(who)} is in danger and needs help now</b>` : `<b>${E(TYPES[i.type])}</b>${i.in_progress ? ' - happening now' : ''}`,
+  return paragraphs([[
+    sos ? `🚨 <b>SOS: ${E(who)} is in danger and needs help now</b>` : `<b>${E(TYPES[i.type])}</b>${i.in_progress ? ' - happening now' : ''}`
+  ], [
     sos && `Call: ${E(u.phone)}`, // a bot hides the sender's number, and someone in danger must be reachable
-    m.delay > 120 && `<b>Late: reported ${min(m.delay)} min before this message, the phone had no signal</b>`,
-    `${E(area.file.name)}, ${hhmm(i.created - m.delay)}`, i.weapons && '<b>Weapons seen</b>', !!i.text && `\n${E(i.text)}`,
-    i.people && `People: ${E(i.people)}`, i.vehicle && `Vehicle: ${E(i.vehicle)}`, i.direction && `Heading: ${E(i.direction)}`, '',
-    i.street && `Street: ${E(i.street)}`, i.section_id && `Section: ${E(area.sections.get(i.section_id)?.name)}`, where,
+  ], [
+    m.delay > 120 && `<b>Late: reported ${min(m.delay)} min before this message, the phone had no signal</b>`
+  ], [
+    `${E(area.file.name)}, ${hhmm(i.created - m.delay)}`, i.weapons && '<b>Weapons seen</b>'
+  ], [!!i.text && E(i.text)], [
+    i.people && `People: ${E(i.people)}`, i.vehicle && `Vehicle: ${E(i.vehicle)}`, i.direction && `Heading: ${E(i.direction)}`
+  ], [
+    i.street && `Street: ${E(i.street)}`, i.section_id && `Section: ${E(area.sections.get(i.section_id)?.name)}`
+  ], [where], [
     !sos && `From: ${E(who)}`, duty && `On patrol in ${E(area.sections.get(duty.patrol.section_id).name)}`
-  ].filter(x => typeof x === 'string').join('\n');
+  ]]);
 }
-const closedText = (w, m, i) => `✅ <b>Closed: ${E(TYPES[i.type])}</b>${i.outcome ? `\n${E(i.outcome)}` : ''}${w.people.has(m.ref) ? `\nBy ${E(w.name(m.ref))}` : ''}`;
+/** A blank line between the parts, so that the message is easy to read on a phone. */
+const paragraphs = parts => parts.map(lines => lines.filter(x => typeof x === 'string').join('\n')).filter(Boolean).join('\n\n');
+const closedText = (w, m, i) => `✅ <b>Closed: ${E(TYPES[i.type])}</b>${i.outcome ? `\n\n${E(i.outcome)}` : ''}${w.people.has(m.ref) ? `\n\nBy ${E(w.name(m.ref))}` : ''}`;

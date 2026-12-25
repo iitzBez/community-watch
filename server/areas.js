@@ -1,4 +1,5 @@
-// Watch areas: boundary, streets and patrol sections. To add one, build its JSON file and list it here.
+// The wards ("areas" in the code): boundary, streets and patrol sections. To add one, build its JSON file and list it at the bottom.
+// Each ward has its own sections, members, coordinators, radio, reports and Telegram group.
 import w42 from '../areas/w42.json';
 
 const KY = 110574, sq = x => x * x;
@@ -40,6 +41,7 @@ class Area {
     });
     return Math.sqrt(min);
   }
+  hasStreet(name) { return this.file.streets.some(s => s.name === name); }
   distanceToStreet(name, lat, lon) { return this.distance(this.file.streets.filter(s => s.name === name), lat, lon); }
   distanceToSection(id, lat, lon) { return this.distance(this.streets(id), lat, lon); }
 
@@ -64,6 +66,14 @@ class Area {
     this.samples(section).forEach((s, i) => { total[s.street] = (total[s.street] ?? 0) + 1; hit[s.street] = (hit[s.street] ?? 0) + visited.has(i); });
     return Object.fromEntries(Object.keys(total).map(id => [id, Math.round(100 * hit[id] / total[id])]));
   }
+}
+
+/** All wards of one city. */
+export const wardsIn = (province, city) => [...areas.values()].filter(a => a.file.province === province && a.file.city === city);
+/** The ward where a street is, seen from someone standing there: the ward around them first, then their own, then a neighbour with that street close by. */
+export function findWard(current, street, lat, lon, within) {
+  const near = [...wardsIn(current.file.province, current.file.city)].sort((a, b) => b.contains(lat, lon) - a.contains(lat, lon) || (b === current) - (a === current));
+  return near.find(a => a.hasStreet(street) && a.distanceToStreet(street, lat, lon) <= within) ?? (current.hasStreet(street) ? current : near[0]);
 }
 
 export const areas = new Map([w42].map(file => [file.id, new Area(file)]));

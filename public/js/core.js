@@ -57,6 +57,8 @@ export function left(t) {
 // ---- area lookups
 export const section = id => S.area?.sections.find(s => s.id === id);
 export const streetsOf = id => S.area.streets.filter(s => s.section === id);
+/** City and province of a ward. */
+export const cityOf = ward => [ward.city, ward.province].filter(Boolean).join(', ');
 export const streetName = s => s.part ? `${s.name} (${s.part})` : s.name;
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 

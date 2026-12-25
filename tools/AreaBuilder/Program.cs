@@ -7,14 +7,14 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 
 if (args is ["--halve", var halveFile, ..]) return Halve.Run(halveFile, args.Length > 2 ? double.Parse(args[2]) : 1500);
-if (args.Length < 5) { Console.Error.WriteLine("Usage: <osmRelationId> <areaId> <name> <city> <output.json> [dump.json]"); return 1; }
+if (args.Length < 6) { Console.Error.WriteLine("Usage: <osmRelationId> <areaId> <name> <city> <province> <output.json> [dump.json]"); return 1; }
 const int MinStreets = 4, MaxStreets = 8;
 const double LongStreet = 1150, PartLength = 800, TargetLength = 4200;
-var (relId, areaId, areaName, city, output) = (args[0], args[1], args[2], args[3], args[4]);
+var (relId, areaId, areaName, city, province, output) = (args[0], args[1], args[2], args[3], args[4], args[5]);
 if (!long.TryParse(relId, out _)) { Console.Error.WriteLine("The relation id must be a number."); return 1; }
 
 string raw;
-if (args.Length > 5) raw = File.ReadAllText(args[5]);
+if (args.Length > 6) raw = File.ReadAllText(args[6]);
 else
 {
     var query = $"""
@@ -194,7 +194,7 @@ var sections = ordered.Select((m, idx) =>
 double[] Pt(P p) => [Math.Round(p.Lat, 6), Math.Round(p.Lon, 6)];
 var result = new
 {
-    id = areaId, name = areaName, city, source = $"OpenStreetMap relation {relId} (ODbL)",
+    id = areaId, name = areaName, city, province, source = $"OpenStreetMap relation {relId} (ODbL)",
     boundary = rings.Select(r => Geo.Simplify(r, 4).Select(Pt)),
     sections = sections.Select(s => new { s.id, s.number, s.name, s.suburb, s.length }),
     streets = sections.SelectMany(s => s.members.OrderBy(i => streets[i].Name).Select(i => new

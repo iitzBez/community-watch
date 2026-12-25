@@ -1,5 +1,5 @@
 // Everything before membership is active: sign in, sign up, GPS check, waiting for approval.
-import { S, $, html, icon, api, ask, busy, store } from './core.js';
+import { S, $, html, icon, api, ask, busy, store, cityOf } from './core.js';
 import { getFix } from './geo.js';
 
 const root = $('#gate');
@@ -10,12 +10,13 @@ export function gate(onChange) {
   clearInterval(poll);
   const m = S.me;
   root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.mustChange ? choose() : m.status === 'unverified' ? verify() : waiting()}</div>`;
+  if (!m && mode === 'signup') loadStreets();
   if (m && !m.mustChange && m.status !== 'unverified') poll = setInterval(async () => { const me = await api('/me').catch(() => null); if (me && me.status !== S.me.status) { clearInterval(poll); done(me); } }, 15000);
 }
 /** The Back button on the sign-in screens. */
 export const gateBack = m => { mode = m ?? 'signin'; if (!S.me) redraw(); };
 const redraw = () => { gate(done); scrollTo(0, 0); };
-const brand = () => html`<div class="brand"><svg class="eye" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#4b2e91"/><g class="lid"><path d="M6 24C18 9 30 9 42 24C30 39 18 39 6 24Z" fill="#d3f03a"/><g class="iris"><circle cx="24" cy="24" r="7.6" fill="#2a1659"/><circle cx="26.6" cy="21.4" r="2.3" fill="#fff"/></g></g></svg><div><b>Watch It</b><span>${S.area.name}, ${S.area.city}</span></div></div>`;
+const brand = () => html`<div class="brand"><svg class="eye" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#4b2e91"/><g class="lid"><path d="M6 24C18 9 30 9 42 24C30 39 18 39 6 24Z" fill="#d3f03a"/><g class="iris"><circle cx="24" cy="24" r="7.6" fill="#2a1659"/><circle cx="26.6" cy="21.4" r="2.3" fill="#fff"/></g></g></svg><div><b>Watch It</b><span>${!S.me ? 'Community watch' : S.me.status === 'unverified' ? cityOf(S.area) : `${S.area.name}, ${cityOf(S.area)}`}</span></div></div>`;
 
 const signIn = () => html`${brand()}<h1>Sign in</h1><form data-form="login">
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" required></label>
@@ -23,11 +24,19 @@ const signIn = () => html`${brand()}<h1>Sign in</h1><form data-form="login">
   <button class="primary big">Sign in</button></form>
   <button class="quiet big" data-gate="signup">Join the watch</button><p class="hint">Forgot your password? Ask your coordinator to reset it.</p>`;
 
+/** The choices of one dropdown. With a single name that one is filled in already. */
+const options = list => { const names = [...new Set(list)].sort(); return html`${names.length !== 1 && html`<option value="">Choose</option>`}${names.map(n => html`<option>${n}</option>`)}`; };
+const cities = province => S.config.areas.filter(a => a.province === province).map(a => a.city);
+/** Suggests the streets of the chosen city. The ward is not asked: the server finds it from the street and the location check. */
+async function loadStreets() {
+  const province = $('[name=province]', root)?.value, city = $('[name=city]', root)?.value, list = province && city ? await api(`/streets?${new URLSearchParams({ province, city })}`).catch(() => []) : [];
+  if ($('[name=city]', root)?.value === city && $('#streets')) $('#streets').innerHTML = list.map(n => html`<option value="${n}"></option>`).join('');
+}
 const signUp = () => html`${brand()}<h1>Join the watch</h1><p>For people who live in the area. After this you do a quick location check at home.</p><form data-form="signup">
-  ${S.config.areas.length > 1 && html`<label>Area<select name="area" data-gate-area>${S.config.areas.map(a => html`<option value="${a.id}" ${a.id === S.area.id ? 'selected' : ''}>${a.name}, ${a.city}</option>`)}</select></label>`}
+  <div class="two"><label>Province<select name="province" required>${options(S.config.areas.map(a => a.province))}</select></label><label>City<select name="city" required>${options(new Set(S.config.areas.map(a => a.province)).size === 1 ? S.config.areas.map(a => a.city) : [])}</select></label></div>
   <div class="two"><label>Name<input name="first" autocomplete="given-name" maxlength="60" required></label><label>Surname<input name="last" autocomplete="family-name" maxlength="60" required></label></div>
   <div class="two narrow"><label>House no.<input name="house" autocomplete="off" maxlength="40" required></label><label>Street<input name="street" list="streets" autocomplete="off" maxlength="80" required></label></div>
-  <datalist id="streets">${[...new Set(S.area.streets.map(s => s.name))].sort().map(n => html`<option value="${n}"></option>`)}</datalist>
+  <datalist id="streets"></datalist>
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" placeholder="082 123 4567" required></label>
   <label>Password<input name="password" type="password" autocomplete="new-password" minlength="10" required><small>At least 10 characters. Three or four words work well.</small></label>
   <details><summary>Code of conduct and privacy</summary><ul><li>Watch and report. Never confront, chase or detain anyone, and leave action to the police and the security company.</li><li>Describe what people do, not who they are. Do not use the app to target anyone for their race, nationality or appearance.</li>
@@ -50,21 +59,20 @@ const waiting = () => {
     <p>${s === 'pending' ? 'Your location check passed. A coordinator now checks your name and address. This page opens the app by itself once you are approved.'
       : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${footer(s === 'pending')}`;
 };
-const footer = (code = true) => html`<div class="stack">${code && S.config.setup && html`<button class="quiet big" data-gate="code">I have a coordinator setup code</button>`}<button class="quiet big" data-gate="logout">Sign out</button></div>`;
+const footer = (code = true) => html`<div class="stack">${code && S.config.areas.find(a => a.id === S.me.area)?.setup && html`<button class="quiet big" data-gate="code">I have a coordinator setup code</button>`}<button class="quiet big" data-gate="logout">Sign out</button></div>`;
 
 root.addEventListener('submit', e => {
   e.preventDefault();
   const form = e.target, f = Object.fromEntries(new FormData(form));
   busy($('button.primary', form), async () => {
     if (form.dataset.form === 'choose') return done(await api('/me/password', f));
-    const me = await api(form.dataset.form === 'login' ? '/login' : '/signup', form.dataset.form === 'login' ? f : { ...f, area: f.area ?? S.area.id, consent: !!f.consent });
+    const me = await api(form.dataset.form === 'login' ? '/login' : '/signup', form.dataset.form === 'login' ? f : { ...f, consent: !!f.consent });
     mode = 'signin'; await done(me);
   });
 });
-root.addEventListener('change', async e => {
-  if (!e.target.matches('[data-gate-area]')) return;
-  S.area = await api(`/areas/${e.target.value}`);
-  $('#streets').innerHTML = [...new Set(S.area.streets.map(s => s.name))].sort().map(n => html`<option value="${n}"></option>`).join('');
+root.addEventListener('change', e => {
+  if (e.target.name === 'province') $('[name=city]', root).innerHTML = options(cities(e.target.value));
+  if (['province', 'city'].includes(e.target.name)) loadStreets();
 });
 root.addEventListener('click', e => {
   const b = e.target.closest('[data-gate]'), act = b?.dataset.gate;
