@@ -175,6 +175,7 @@ export class Watch extends DurableObject {
   onDuty(user) { const d = this.duty.get(user); return d && d.patrol.ends > now() ? d : null; }
   patrolling(area) { return [...this.duty.values()].filter(d => d.area === area && d.patrol.ends > now()); }
   coverage(d) { return areas.get(d.area).coverage(d.patrol.section_id, d.visited); }
+  walked(d) { return Object.values(this.coverage(d)).filter(percent => percent >= 60).length; }
 
   startPatrol(u, section, ends) {
     this.endPatrol(u.id); // one that ran out a moment ago and has not been tidied up yet
@@ -202,7 +203,9 @@ export class Watch extends DurableObject {
     this.sendArea(d.area, 'duty');
   }
 
-  /** Shows a patroller's position to members of the same section and notes the streets passed. Ignored when off duty. */
+  coordinators(area) { return this.all("SELECT id FROM users WHERE area=? AND coordinator=1 AND status='active'", area).map(u => u.id); }
+
+  /** Shows a patroller's position to members of the same section and to the ward's coordinators, and notes the streets passed. Ignored when off duty. */
   move(user, lat, lon, accuracy) {
     const d = this.onDuty(user);
     if (!d) return null;
@@ -213,7 +216,7 @@ export class Watch extends DurableObject {
       area.samples(section).forEach((s, i) => { if ((s.x - x) ** 2 + (s.y - y) ** 2 < 35 * 35) d.visited.add(i); });
       if (d.visited.size !== before) this.all('UPDATE patrols SET visited=? WHERE id=?', JSON.stringify([...d.visited]), d.patrol.id);
     }
-    this.send(this.sectionMembers(section), 'position', user, d.name, section, d.position);
+    this.send([...this.sectionMembers(section), ...this.coordinators(d.area)], 'position', user, d.name, section, d.position, this.walked(d));
     this.keepAwake();
     return this.coverage(d);
   }

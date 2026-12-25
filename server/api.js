@@ -261,8 +261,9 @@ const routes = [
     const mine = w.onDuty(u.id), duty = w.patrolling(u.area), sections = new Set(mySections(w, u.id));
     return {
       me: mine && dutyDto(mine), coverage: mine && w.coverage(mine), people: duty.map(dutyDto),
-      // Live positions only for sections this member belongs to.
-      positions: duty.filter(d => d.position && sections.has(d.patrol.section_id)).map(d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, position: d.position }))
+      // Live positions only for sections this member belongs to. Coordinators see their whole ward.
+      positions: duty.filter(d => d.position && (u.coordinator || sections.has(d.patrol.section_id)))
+        .map(d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, position: d.position, walked: w.walked(d) }))
     };
   }],
   // Check-in: needs a booking for this hour and a GPS position inside the booked section.

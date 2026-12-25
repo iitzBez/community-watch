@@ -59,7 +59,7 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 ## How the rules are enforced (on the server)
 
 - **Check-in:** needs a booking for the current hour and a GPS position inside that section.
-- **Live location:** accepted only while checked in, sent only to members of that section, kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
+- **Live location:** accepted only while checked in, sent only to members of that section and to the coordinators of the ward (their Live patrols screen), kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
 - **Radio and calls:** only between people who are checked in. Sound passes through the server and is not recorded.
 - **Reports:** the server sends them, with photos and buttons for directions and the full report, to a Telegram group through the watch's bot (`server/telegram.js`). It keeps trying for a day if Telegram does not answer. The token is the Cloudflare secret `TELEGRAM_TOKEN`; a coordinator connects the group under Profile, Manage members. An SOS counts down 5 seconds first, so a wrong tap can be cancelled. While no group is connected, reports are only shown in the app. Report links work for 30 days.
 

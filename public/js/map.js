@@ -64,17 +64,18 @@ export function initMap(pick, onLocate) {
 /** Redraws everything that depends on state. */
 export function drawMap() {
   if (!map) return;
-  const chosen = S.section ?? S.duty.me?.section;
+  const live = S.live && new Set(S.duty.people.map(p => p.section)), chosen = live ? null : S.section ?? S.duty.me?.section;
   for (const { s, line } of streets) {
     const on = s.section === chosen, mine = S.stats[s.section]?.mine;
     const walked = on && S.duty.me?.section === s.section && (S.duty.coverage?.[s.id] ?? 0) >= 60;
+    if (live) { const busy = live.has(s.section); line.setStyle({ color: colours[s.section], weight: busy ? 6 : 3, opacity: busy ? .9 : .2 }); continue; }
     line.setStyle({ color: colours[s.section], weight: on ? 7 : mine ? 5 : 4, opacity: walked ? .3 : on ? 1 : S.choosing ? .2 : chosen ? .35 : .75 });
   }
   for (const s of S.area.sections) {
     const el = badges[s.id].getElement(), st = S.stats[s.id];
     el.innerHTML = `<b style="background:${colours[s.id]}">${s.number}</b>`;
     el.classList.toggle('duty', !!st?.onDuty);
-    el.classList.toggle('dim', !!chosen && s.id !== chosen);
+    el.classList.toggle('dim', live ? !live.has(s.id) : !!chosen && s.id !== chosen);
   }
   // A white edge makes the section stand out while someone decides whether to walk it.
   edge?.remove(); edge = null;
@@ -114,6 +115,14 @@ const padding = () => innerWidth >= 900 ? { paddingTopLeft: [30, 30], paddingBot
 export function zoomTo(id) {
   if (!map || !section(id)) return;
   map.fitBounds(L.latLngBounds(streetsOf(id).flatMap(s => s.lines.flat())), { ...padding(), maxZoom: 17 });
+}
+/** Shows everyone who is on patrol. Someone without a position yet is shown by their section. */
+export function zoomLive() {
+  const at = new Map(S.duty.positions.map(p => [p.user, [[p.position.lat, p.position.lon]]]));
+  const points = S.duty.people.flatMap(p => at.get(p.user) ?? streetsOf(p.section).flatMap(s => s.lines.flat()));
+  const free = padding();
+  free.paddingTopLeft[1] += 50; free.paddingBottomRight[0] += 50; // names and buttons need room too
+  if (map) map.fitBounds(L.latLngBounds(points.length ? points : S.area.boundary.flat()), { ...free, maxZoom: 17 });
 }
 /** Centres on a point in the part of the map that is not covered. */
 export const centreOn = ({ lat, lon }) => map?.fitBounds([[lat, lon], [lat, lon]], { ...padding(), maxZoom: Math.max(17, map.getZoom()) });

@@ -1,6 +1,6 @@
 import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
-import { initMap, drawMap, showMe, centreOn, zoomTo, flyTo, refreshSize, colour } from './map.js';
+import { initMap, drawMap, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
@@ -57,10 +57,11 @@ async function connect() {
   initRadio(hub, () => { if (S.view === 'radio') draw(); else drawNav(); });
   hub.on('duty', loadDuty);
   hub.on('bookings', loadBookings);
-  hub.on('me', async () => { S.me = await api('/me'); store.set('me', S.me); await enter(); });
-  hub.on('position', (user, name, sectionId, position) => {
+  hub.on('me', async () => { S.me = await api('/me'); store.set('me', S.me); if (!S.me.coordinator) S.live = false; await enter(); if (joined) await loadDuty(); }); // which positions someone may see can have changed
+  hub.on('position', (user, name, sectionId, position, walked) => {
     const p = S.duty.positions.find(p => p.user === user);
-    if (p) Object.assign(p, { position, section: sectionId }); else S.duty.positions.push({ user, name, section: sectionId, position });
+    if (p) Object.assign(p, { position, walked, section: sectionId }); else S.duty.positions.push({ user, name, walked, section: sectionId, position });
+    if (S.live) draw();
     drawMap();
   });
   hub.on('incident', async (token, isNew, by) => {
@@ -189,12 +190,13 @@ function draw() {
   document.body.classList.toggle('duty', !!S.duty.me);
   const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${views[S.view]()}`);
   if (out === drawn || radio.wanted && $('#ptt') && S.view === 'radio' && patchRadio()) return;
-  const y = view.scrollTop, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
+  const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
   const typed = $('#find')?.value;
   view.innerHTML = drawn = out;
   if (typed && $('#find')) { $('#find').value = typed; findSection(typed); }
   view.scrollTop = y;
   view.querySelectorAll('details').forEach((d, i) => { if (open.has(key(d, i))) d.open = true; });
+  if (cardY && $('.card h1', view)?.textContent === title) $('.card', view).scrollTop = cardY; // the same card stays where it was scrolled to
 }
 // While a finger holds the talk button it must not be replaced, or the phone loses the touch.
 function patchRadio() {
@@ -205,7 +207,8 @@ const views = {
   // ------------------------------------------------------------ map
   map() {
     if (S.choosing) return chooseCard(S.section);
-    const top = html`<button class="iconbtn account" data-go="profile" aria-label="Your profile">${icon('user')}</button>`;
+    const top = html`<button class="iconbtn account" data-go="profile" aria-label="Your profile">${icon('user')}</button>${S.me.coordinator && !S.live && html`<button class="livebtn" data-act="live"><i></i>Live patrols <b>${S.duty.people.length}</b></button>`}`;
+    if (S.live) return html`${top}${liveCard()}`;
     if (S.section && S.section !== S.duty.me?.section) return html`${top}${sectionCard(S.section)}`;
     if (S.duty.me) return html`${top}${patrolCard()}`;
     const s = shifts()[0], cur = currentBooking();
@@ -284,12 +287,12 @@ const views = {
   profile() {
     const m = S.me;
     return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
-      ${m.coordinator && html`<button class="primary big" data-go="coordinator">Manage members</button>`}
+      ${m.coordinator && html`<div class="stack"><button class="primary big" data-go="coordinator">Manage members</button><button class="quiet big" data-act="live">Live patrols</button></div>`}
       <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
-      <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, only with members of that section, and is never stored.</p>
+      <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, with members of that section and the coordinators of your ward. It is never stored.</p>
       <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
   },
 
@@ -342,6 +345,19 @@ function chooseCard(id) {
     <button class="primary big" data-act="confirm">Choose this section</button><button class="quiet big" data-act="another">Back to the list</button></section>`;
 }
 
+/** For coordinators: everyone who is on patrol in the ward right now. */
+function liveCard() {
+  const out = [...S.duty.people].sort((a, b) => section(a.section).number - section(b.section).number || a.name.localeCompare(b.name));
+  const row = p => {
+    const at = S.duty.positions.find(x => x.user === p.user), old = at && now() - at.position.at > 60;
+    return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${p.name}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, until ${time(p.ends)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
+      <em class="${!at ? 'none' : old ? 'old' : 'live'}">${!at ? 'No location yet' : old ? ago(at.position.at) : 'Live'}</em></button></li>`;
+  };
+  return html`<section class="card live"><header><h1><small>${S.area.name}</small>Live patrols</h1><button class="iconbtn" data-act="unlive" aria-label="Close">${icon('close')}</button></header>
+    <p>${out.length ? `${plural(out.length, 'person', 'people')} on patrol in ${plural(new Set(out.map(p => p.section)).size, 'section')}.` : 'Nobody is on patrol right now. People appear here as soon as they check in.'}</p>
+    ${out.length > 0 && html`<ul class="choices">${out.map(row)}</ul><button class="quiet big" data-act="liveall">Show everyone on the map</button>`}</section>`;
+}
+
 function sectionCard(id) {
   const s = section(id), st = S.stats[id] ?? {}, log = ui.log[id];
   if (st.mine && !log) loadLog(id);
@@ -369,8 +385,8 @@ const radioStatus = () => radio.talking ? 'Let go when you are done.' : radio.sp
 // Every screen gets a browser history entry, so the phone's Back button and swipe step through them.
 let chosen = null; // the section picked in the list, applied on the way back to Shifts
 let here = null, leaving = false, guarded = !!history.state?.guarded, quitting = null;
-const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, choosing: !!S.choosing, guarded });
-const key = p => p.report ? 'report' : p.choosing ? 'choosing' : p.view === 'map' ? `map ${p.section}` : p.view;
+const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, choosing: !!S.choosing, live: !!S.live, guarded });
+const key = p => p.report ? 'report' : p.choosing ? 'choosing' : p.live ? 'live' : p.view === 'map' ? `map ${p.section}` : p.view;
 /** Call after changing screen. A new screen becomes a step to go back from; the same screen is only updated. */
 function visited(p = place()) {
   if (quitting) { stopQuitting(); history.pushState(here, ''); }
@@ -409,10 +425,10 @@ addEventListener('popstate', async e => {
   if (p.report) { p.report = false; history.replaceState(p, ''); } // going forward to a report that is already closed
   here = p;
   if (wasReport && key(p) === key(place())) return draw();
-  S.view = p.view; S.section = p.section; S.choosing = p.choosing; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
+  S.view = p.view; S.section = p.section; S.choosing = p.choosing; S.live = !!p.live && S.me.coordinator; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
   load(p.view);
   drawMap();
-  if (p.view === 'map') { refreshSize(); if (p.section) zoomTo(p.section); }
+  if (p.view === 'map') { refreshSize(); if (p.section) zoomTo(p.section); else if (S.live) zoomLive(); }
   view.scrollTop = p.scroll ?? 0;
 });
 
@@ -425,7 +441,7 @@ function load(v) {
 function go(v) {
   here.scroll = view.scrollTop;
   if (S.choosing) { S.choosing = false; S.section = null; drawMap(); }
-  S.view = v; view.scrollTop = 0;
+  S.live = false; S.view = v; view.scrollTop = 0;
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited();
 }
@@ -435,7 +451,7 @@ const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram
 function pickSection(id) {
   if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
   here.scroll = view.scrollTop;
-  S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id);
+  S.live = false; S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id);
   visited();
 }
 
@@ -444,7 +460,11 @@ const actions = {
   report: () => openOverReport(openReport),
   sos: () => openOverReport(sos),
   pick: b => pickSection(b.dataset.id),
-  unpick: () => here.from === 'map null' ? history.back() : pickSection(null),
+  unpick: () => ['map null', 'live'].includes(here.from) ? history.back() : pickSection(null),
+  live: () => { here.scroll = view.scrollTop; S.live = true; S.section = null; S.view = 'map'; view.scrollTop = 0; draw(); refreshSize(); drawMap(); zoomLive(); visited(); loadDuty(); },
+  unlive: () => here.from === 'map null' || here.from === 'profile' ? history.back() : pickSection(null),
+  liveall: () => zoomLive(),
+  follow: b => { const p = S.duty.positions.find(p => p.user === b.dataset.id); if (p) centreOn(p.position); else zoomTo(S.duty.people.find(p => p.user === b.dataset.id)?.section); },
   bookhere: b => { S.section = b.dataset.id; go('shifts'); },
   join: async b => { await api(`/sections/${b.dataset.id}/join`, {}); await loadStats(); draw(); drawMap(); toast(`You joined ${section(b.dataset.id).name}.`); },
   leave: async b => {
@@ -471,7 +491,7 @@ const actions = {
     b.textContent = 'Finding your location';
     try { const f = await getFix(); await api('/duty/checkin', { lat: f.lat, lon: f.lon, accuracy: f.accuracy }); }
     catch (e) { drawn = ''; draw(); throw e; }
-    S.section = null; S.view = 'map'; visited(); await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section can now see where you are.');
+    S.section = null; S.view = 'map'; visited(); await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section and the coordinators can now see where you are.');
   },
   end: async () => {
     const r = await ask({ title: 'End your patrol?', text: 'Your location stops being shared straight away.', ok: 'End patrol', cancel: 'Keep going', fields: [{ name: 'note', label: 'Note for the next patrol (optional)', type: 'textarea' }] });

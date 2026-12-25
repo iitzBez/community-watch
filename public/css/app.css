@@ -122,6 +122,11 @@ body:not([data-view=map]) #view > :is(h1, .offline) { margin-right: 84px; min-he
 #logo { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 66px; z-index: 2; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 6px; border-radius: 22px; background: var(--panel); box-shadow: var(--shadow); font-weight: 800; }
 #logo .eye { width: 34px; height: 34px; } #logo b { padding-top: 2px; }
 body:not([data-view=map]) #logo { display: none; }
+.livebtn { position: fixed; top: calc(66px + env(safe-area-inset-top)); left: 12px; min-height: 40px; padding: 2px 14px 0; border-radius: 20px; gap: 8px; background: var(--panel); color: var(--ink); box-shadow: var(--shadow); font-size: .95rem; }
+.livebtn i, .live em.live::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #2ea043; margin-top: -2px; } .live em.live::before { margin: 0 6px 1px 0; }
+#testbar:not([hidden]) ~ #shell .livebtn { top: 110px; }
+.live em { font-size: .9rem; white-space: nowrap; } .live em.old, .live em.none { color: var(--soft); } .live .choices { margin-top: 8px; } .live .choices button { padding: 8px 12px; } .live header + p { margin: 4px 0 0; }
+@media (max-width: 899px) { body[data-view=map] #view:has(.live) { max-height: 46%; } }
 .card { background: var(--panel); border-radius: 18px; padding: 18px; box-shadow: var(--shadow); overflow: auto; min-height: 0; }
 .card p:last-child { margin-bottom: 0; }
 .card > header + p { margin-top: 8px; }
@@ -221,7 +226,7 @@ dialog::backdrop { background: #0f0c18a0; } dialog h2 { margin-top: 0; font-size
   #map { inset: 0 0 0 420px; }
   #view, body[data-view=map] #view { inset: 0 auto var(--nav) 0; width: 420px; max-height: none; background: var(--bg); padding: 24px; overflow: auto; display: block; border-right: 1px solid var(--line); }
   #nav { right: auto; width: 420px; border-right: 1px solid var(--line); }
-  .account { position: static; margin-bottom: 16px; box-shadow: none; }
+  .account, .livebtn { position: static; margin-bottom: 16px; box-shadow: none; } .livebtn { margin-left: 10px; background: var(--fill); }
   .card { box-shadow: none; }
   #logo { left: 436px; }
   .days { margin: 0 -24px 12px; padding-inline: 24px; }
