@@ -134,7 +134,7 @@ function send(r) {
   map?.remove(); map = marker = null;
   el.innerHTML = html`<div class="page done"><div aria-live="assertive"><header><h1 id="r-title"></h1></header><p id="r-state"></p></div>
     ${sos && html`<a class="button danger big" href="tel:112">${icon('phone')} Call 112</a><a class="button quiet big" href="tel:10111">${icon('phone')} Call the police, 10111</a>`}
-    <button class="quiet big" data-r="close">Done</button>${sos && html`<p class="hint">Sent by mistake, or safe again? Close it under Incidents, so that members see it in the app. The Telegram group gets no message about that, so tell them yourself.</p>`}</div>`;
+    <button class="quiet big" data-r="close">Done</button>${sos && html`<p class="hint">Sent by mistake, or safe again? Close it under Incidents. Members and the Telegram group then see that it is over.</p>`}</div>`;
   const show = (title, text) => { if ($('#r-title').textContent !== title) $('#r-title').textContent = title; if ($('#r-state').textContent !== text) $('#r-state').textContent = text; };
   const states = {
     phone: () => show(`Sending your ${what}`, S.online && navigator.onLine && Date.now() - from < 4000 ? 'One moment.' : `No connection. It is sent by itself as soon as you have signal, so keep the app open.${sos ? ' Call 112 now: that works on any network.' : ''}`),

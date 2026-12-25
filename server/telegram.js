@@ -6,8 +6,7 @@ import { DAY, Fail, now, hhmm, randomWord } from './util.js';
 
 export const SCHEMA = `CREATE TABLE IF NOT EXISTS outgoing(
   id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT, delay INTEGER NOT NULL DEFAULT 0, age INTEGER NOT NULL DEFAULT 0, placed INTEGER NOT NULL DEFAULT 0,
-  tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, created INTEGER NOT NULL);
-  DELETE FROM outgoing WHERE kind='closed'`; // closing an incident no longer sends a message; this drops any still waiting
+  tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, created INTEGER NOT NULL)`;
 const CODE_LIFE = 900;
 
 // ---------------------------------------------------------------- settings
@@ -65,7 +64,7 @@ export const linkState = (w, area) => { const g = group(w, area); return { token
 
 // ---------------------------------------------------------------- the queue
 const seconds = v => Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 0), 30 * DAY) : 0;
-/** kind is report or photo (ref: photo id). Closing an incident sends nothing. Does nothing while no group is connected. */
+/** kind is report, photo (ref: photo id) or closed (ref: member id, only for an SOS). Does nothing while no group is connected. */
 export function enqueue(w, area, token, kind, { ref = null, delay, age, placed } = {}) {
   if (!group(w, area)) return;
   w.all('INSERT INTO outgoing(token,kind,ref,delay,age,placed,next,created) VALUES(?,?,?,?,?,?,?,?)', token, kind, ref, seconds(delay), seconds(age), placed === true ? 1 : 0, now(), now());
@@ -80,7 +79,7 @@ export async function sendDue(w) {
   for (let m; (m = due());) {
     const done = () => w.all('DELETE FROM outgoing WHERE id=?', m.id);
     const i = w.one('SELECT * FROM incidents WHERE token=?', m.token), name = i && `telegram ${i.area}`, g = i && group(w, i.area);
-    if (!i || !g) { done(); continue; }
+    if (!i || !g || m.kind === 'closed' && i.type !== 'emergency') { done(); continue; }
     try {
       const sent = await sendOne(w, m, i, g);
       done();
@@ -106,6 +105,7 @@ function sendOne(w, m, i, g) {
     const photo = w.one('SELECT p.type, d.data FROM photos p JOIN photo_data d ON d.id=p.id WHERE p.id=?', m.ref);
     return photo ? call(w, 'sendPhoto', { chat_id: g.chat, disable_notification: true, ...reply }, photo) : null;
   }
+  if (m.kind === 'closed') return call(w, 'sendMessage', { chat_id: g.chat, text: closedText(w, m, i), parse_mode: 'HTML', ...reply });
   const text = reportText(w, m, i);
   const links = [i.lat != null && { text: '📍 Get directions', url: `https://www.google.com/maps/dir/?api=1&destination=${i.lat.toFixed(6)},${i.lon.toFixed(6)}` }, { text: '📄 Open report', url: `${g.origin}/i/${i.token}` }].filter(Boolean);
   return call(w, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, reply_markup: { inline_keyboard: links.map(l => [l]) } });
@@ -129,6 +129,11 @@ function reportText(w, m, i) {
   ], [where], [
     !sos && `From: ${E(who)}`, duty && `On patrol in ${E(area.sections.get(duty.patrol.section_id).name)}`
   ]]);
+}
+/** Tells the group that an SOS is over, so that nobody keeps coming to help. Other incidents close without a message. */
+function closedText(w, m, i) {
+  const u = w.people.get(i.user_id), by = w.people.get(m.ref);
+  return paragraphs([[`✅ <b>SOS closed: ${E(`${u.first} ${u.last}`)}</b>`], [i.outcome && E(i.outcome)], [by && `Closed by ${E(`${by.first} ${by.last}`)}, ${hhmm(i.closed)}`]]);
 }
 /** A blank line between the parts, so that the message is easy to read on a phone. */
 const paragraphs = parts => parts.map(lines => lines.filter(x => typeof x === 'string').join('\n')).filter(Boolean).join('\n\n');
