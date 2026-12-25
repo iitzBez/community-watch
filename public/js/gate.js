@@ -12,6 +12,8 @@ export function gate(onChange) {
   root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.status === 'unverified' ? verify() : waiting()}</div>`;
   if (m && m.status !== 'unverified') poll = setInterval(async () => { const me = await api('/me').catch(() => null); if (me && me.status !== S.me.status) { clearInterval(poll); done(me); } }, 15000);
 }
+/** The Back button on the sign-in screens. */
+export const gateBack = m => { mode = m ?? 'signin'; if (!S.me) redraw(); };
 const redraw = () => { gate(done); scrollTo(0, 0); };
 const brand = () => html`<div class="brand"><img src="/icons/icon-192.png" alt="" width="56" height="56"><div><b>Community Watch</b><span>${S.area.name}, ${S.area.city}</span></div></div>`;
 
@@ -60,7 +62,8 @@ root.addEventListener('change', async e => {
 });
 root.addEventListener('click', e => {
   const b = e.target.closest('[data-gate]'), act = b?.dataset.gate;
-  if (act === 'signup' || act === 'signin') { mode = act; redraw(); }
+  if (act === 'signup') { mode = act; history.pushState({ gate: act }, ''); redraw(); }
+  if (act === 'signin') history.state?.gate ? history.back() : gateBack();
   if (act === 'logout') busy(b, async () => { await api('/logout', {}); store.set('me', null); S.me = null; redraw(); });
   if (act === 'verify') busy(b, async () => {
     const p = $('#gate-status');

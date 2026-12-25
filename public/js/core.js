@@ -85,6 +85,7 @@ export function toast(text, kind = '') {
   el.onclick = () => el.remove();
   $('#alerts').append(el);
   setTimeout(() => el.remove(), 7000);
+  return el;
 }
 
 /** Shows a dialog. Resolves to null when cancelled, otherwise an object with the field values. */

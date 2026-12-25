@@ -55,6 +55,13 @@ function where(text) {
   const f = draft.fix, p = $('#r-where');
   if (p) p.textContent = f ? draft.moved ? 'Pin placed by you. Tap the map or drag the pin to change it.' : `Your position, accurate to ${f.accuracy} m. Tap the map or drag the pin to move it.` : text;
 }
+/** True when Back would throw away something the member filled in. */
+export function reportStarted() {
+  const f = $('form', el);
+  return !!f && (draft.photos.length > 0 || draft.moved || [...new FormData(f)].some(([, v]) => typeof v === 'string' && v.trim()));
+}
+let onClose = () => closeReport();
+export const onReportClose = f => { onClose = f; };
 export function closeReport() { map?.remove(); map = marker = draft = null; el.hidden = true; el.innerHTML = ''; document.body.classList.remove('locked'); }
 
 // ---------------------------------------------------------------- photos: shrink, then upload straight away
@@ -89,12 +96,13 @@ function drawPhotos() {
 // ---------------------------------------------------------------- SOS: one tap, no form
 /** Opens WhatsApp with a ready message and the current location. Never waits more than 5 s for GPS. */
 export async function sos() {
-  draft ??= { token: newToken(), photos: [], moved: false };
+  if (!$('form', el)) draft = { token: newToken(), photos: [], moved: false }; // always a new alert, unless a report is being written
+  el.hidden = false; document.body.classList.add('locked');
   const mine = draft, street = $('[name=street]', el)?.value.trim() ?? '';
   if (!mine.moved) mine.fix = lastFix(60);
   if (!mine.fix) {
     map?.remove(); map = marker = null;
-    el.hidden = false; document.body.classList.add('locked');
+    // no recent position yet
     el.innerHTML = html`<div class="page done"><header><h1>Finding your location</h1></header><p>WhatsApp opens by itself in a few seconds.</p>
       <button class="danger big" data-r="now">Send now without waiting</button><button class="quiet big" data-r="close">Cancel</button></div>`;
     mine.fix = await new Promise(done => {
@@ -176,7 +184,7 @@ el.addEventListener('submit', e => {
 el.addEventListener('change', e => { if (e.target.dataset.r === 'photo') { addPhotos(e.target.files); e.target.value = ''; } });
 el.addEventListener('click', e => {
   const b = e.target.closest('[data-r]')?.dataset.r;
-  if (b === 'close') closeReport();
+  if (b === 'close') onClose();
   if (b === 'emergency') sos();
   if (b === 'now') draft.skip();
   if (b === 'share') navigator.share({ files: draft.files }).catch(() => {});

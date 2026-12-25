@@ -2,8 +2,8 @@ import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, zoomTo, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
-import { openReport, sos, flush } from './report.js';
-import { gate } from './gate.js';
+import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
+import { gate, gateBack } from './gate.js';
 import { Hub } from './hub.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
@@ -32,6 +32,9 @@ export async function enter() {
   $('#gate').innerHTML = '';
   if (joined) return draw();
   joined = true;
+  const old = history.state; // set after a reload: stay on the same screen
+  if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) S.section = old.section; if (section(old.shift)) ui.section = old.shift; }
+  visited(); if (S.view !== 'map') load(S.view);
   draw();
   initMap(pickSection);
   warmLocation(); setInterval(warmLocation, 60000);
@@ -296,22 +299,77 @@ const pttClass = () => radio.talking ? 'on' : radio.wanted ? 'wait' : radio.spea
 const pttText = () => radio.talking ? 'Talk now' : radio.wanted ? 'Wait' : 'Hold to talk';
 const radioStatus = () => radio.talking ? 'Let go when you are done.' : radio.speaker && radio.speaker.user !== S.me.id ? `${radio.speaker.name} is talking${radio.speaker.channel === 'all' ? ' to all patrols' : ''}` : radio.wanted ? 'Opening the channel' : 'The channel is quiet.';
 
+// ================================================================ back button
+// Every screen gets a browser history entry, so the phone's Back button and swipe step through them.
+let here = null, leaving = false, guarded = !!history.state?.guarded, quitting = null;
+const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, guarded });
+const key = p => p.report ? 'report' : p.view === 'map' ? `map ${p.section}` : p.view;
+/** Call after changing screen. A new screen becomes a step to go back from; the same screen is only updated. */
+function visited(p = place()) {
+  if (quitting) { stopQuitting(); history.pushState(here, ''); }
+  if (here && key(p) !== key(here)) { history.replaceState(here, ''); history.pushState(p = { ...p, from: key(here) }, ''); } else history.replaceState(p = { ...p, from: here?.from ?? history.state?.from }, '');
+  here = p;
+}
+function openOverReport(open) { if (!here.report) { here.scroll = view.scrollTop; visited({ ...place(), report: true }); } return open(); }
+// One spare step under the first screen gives Back a place to stop and ask before quitting.
+// Added on the first touch, because browsers skip steps that a page adds by itself.
+document.addEventListener('pointerup', () => {
+  if (!joined || guarded) return;
+  guarded = true; history.replaceState({ quit: true }, ''); history.pushState(here = { ...here, guarded }, '');
+}, true);
+function stopQuitting() { clearTimeout(quitting.timer); quitting.note.remove(); quitting = null; }
+onReportClose(() => { leaving = true; history.back(); });
+addEventListener('popstate', async e => {
+  if (!joined) return gateBack(e.state?.gate);
+  const p = { view: 'map', section: null, ...e.state }, stay = () => history.pushState(here, '');
+  if ($('#dialog').open) { stay(); return $('#dialog').close(''); }
+  if (quitting) return stopQuitting();
+  if (e.state?.quit) {
+    quitting = { note: toast(`Press back again to quit.${S.duty.me ? ' Your patrol stops sharing your location.' : ''}`), timer: setTimeout(() => history.forward(), 2500) };
+    return;
+  }
+  if (here.report && !leaving && reportStarted()) {
+    stay();
+    if (await ask({ title: 'Discard this report?', text: 'What you filled in is lost.', ok: 'Discard', cancel: 'Keep writing', danger: true })) { leaving = true; history.back(); }
+    return;
+  }
+  leaving = false;
+  const wasReport = here.report;
+  if (wasReport) closeReport();
+  if (p.report) { p.report = false; history.replaceState(p, ''); } // going forward to a report that is already closed
+  here = p;
+  if (wasReport && p.view === S.view) return draw();
+  S.view = p.view; S.section = p.section; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
+  load(p.view);
+  if (p.view === 'map') { drawMap(); refreshSize(); if (p.section) zoomTo(p.section); }
+  view.scrollTop = p.scroll ?? 0;
+});
+
 // ================================================================ actions
-function go(v) {
-  S.view = v; view.scrollTop = 0;
-  if (v === 'shifts') { ui.section = S.section ?? ui.section; ui.slots = null; ui.picked.clear(); loadSlots().then(draw).catch(e => toast(e.message, 'bad')); }
+function load(v) {
+  if (v === 'shifts') { ui.slots = null; ui.picked.clear(); loadSlots().then(draw).catch(e => toast(e.message, 'bad')); }
   if (v === 'coordinator') loadMembers();
   draw(); refreshSize();
 }
+function go(v) {
+  here.scroll = view.scrollTop;
+  S.view = v; view.scrollTop = 0;
+  if (v === 'shifts') ui.section = S.section ?? ui.section;
+  load(v); visited();
+}
 const loadMembers = async () => { ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
-function pickSection(id) { S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id); }
+function pickSection(id) {
+  here.scroll = view.scrollTop;
+  S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id);
+  visited();
+}
 
 const actions = {
   reload: () => location.reload(),
-  report: () => openReport(),
-  sos: () => sos(),
+  report: () => openOverReport(openReport),
+  sos: () => openOverReport(sos),
   pick: b => pickSection(b.dataset.id),
-  unpick: () => pickSection(null),
+  unpick: () => here.from === 'map null' ? history.back() : pickSection(null),
   bookhere: b => { S.section = b.dataset.id; go('shifts'); },
   join: async b => { await api(`/sections/${b.dataset.id}/join`, {}); await loadStats(); draw(); drawMap(); toast(`You joined ${section(b.dataset.id).name}.`); },
   leave: async b => {
@@ -319,7 +377,7 @@ const actions = {
     if (!await ask({ title: `Leave ${s.name}?`, text: 'Your upcoming shifts in this section are cancelled.', ok: 'Leave section', danger: true })) return;
     await api(`/sections/${s.id}/leave`, {}); await loadBookings();
   },
-  day: async b => { ui.date = b.dataset.date; ui.slots = null; ui.picked.clear(); draw(); await loadSlots(); draw(); },
+  day: async b => { ui.date = b.dataset.date; ui.slots = null; ui.picked.clear(); visited(); draw(); await loadSlots(); draw(); },
   slot: b => { const t = +b.dataset.start; ui.picked.has(t) ? ui.picked.delete(t) : ui.picked.add(t); draw(); },
   book: async () => {
     const starts = [...ui.picked].sort(), id = shiftSection();
@@ -334,7 +392,7 @@ const actions = {
     b.textContent = 'Finding your location';
     try { const f = await getFix(); await api('/duty/checkin', { lat: f.lat, lon: f.lon, accuracy: f.accuracy }); }
     catch (e) { drawn = ''; draw(); throw e; }
-    S.section = null; S.view = 'map'; await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section can now see where you are.');
+    S.section = null; S.view = 'map'; visited(); await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section can now see where you are.');
   },
   end: async () => {
     const r = await ask({ title: 'End your patrol?', text: 'Your location stops being shared straight away.', ok: 'End patrol', cancel: 'Keep going', fields: [{ name: 'note', label: 'Note for the next patrol (optional)', type: 'textarea' }] });
@@ -381,7 +439,7 @@ document.addEventListener('click', e => {
   if (run) busy(b, () => run(b));
 });
 document.addEventListener('change', e => {
-  if (e.target.dataset.change === 'section') { ui.section = e.target.value; ui.slots = null; ui.picked.clear(); loadSlots().then(draw); draw(); }
+  if (e.target.dataset.change === 'section') { ui.section = e.target.value; ui.slots = null; ui.picked.clear(); visited(); loadSlots().then(draw); draw(); }
   if (e.target.dataset.change === 'pretend') { pretend.mode = e.target.value; if (stopFollowing) { following(false); following(true); } }
 });
 // Talk button: hold with a finger, mouse or the space bar.
