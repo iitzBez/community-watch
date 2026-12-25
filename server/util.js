@@ -25,8 +25,8 @@ export function phone(raw) {
 }
 
 // ---- secrets
-const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
-const unhex = s => Uint8Array.from(s.match(/../g) ?? [], x => parseInt(x, 16));
+export const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+export const unhex = s => Uint8Array.from(s.match(/../g) ?? [], x => parseInt(x, 16));
 export const randomHex = bytes => hex(crypto.getRandomValues(new Uint8Array(bytes)));
 export function randomWord(length, letters = 'abcdefghjkmnpqrstuvwxyz23456789') {
   let out = '';
@@ -43,14 +43,3 @@ export async function sign(secret, message) {
   return hex(await crypto.subtle.sign('HMAC', key, bytes(message)));
 }
 
-const ROUNDS = 100000; // the most Cloudflare allows in one call
-async function derive(password, salt, rounds) {
-  const key = await crypto.subtle.importKey('raw', bytes(password), 'PBKDF2', false, ['deriveBits']);
-  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-512', salt: unhex(salt), iterations: rounds }, key, 256));
-}
-export async function hashPassword(password) { const salt = randomHex(16); return `${ROUNDS}$${salt}$${await derive(password, salt, ROUNDS)}`; }
-export async function checkPassword(stored, password) {
-  if (typeof password !== 'string' || password.length > 200) return false;
-  const [rounds, salt, hash] = stored.split('$');
-  return sameText(hash, await derive(password, salt, +rounds));
-}

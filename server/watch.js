@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { areas } from './areas.js';
 import { handle, member } from './api.js';
 import { Fail, DAY, now, randomHex, short, validFix } from './util.js';
+import { unlock, lookup, columns, hashPassword, checkPassword } from './vault.js';
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -38,25 +39,44 @@ export class Watch extends DurableObject {
     this.sql.exec(SCHEMA);
     // Added after the first release, so databases that already exist need it too.
     if (!this.all('PRAGMA table_info(incidents)').some(c => c.name === 'street')) this.sql.exec('ALTER TABLE incidents ADD COLUMN street TEXT');
-    this.secret = this.one("SELECT value FROM settings WHERE name='secret'")?.value;
-    if (!this.secret) this.all("INSERT INTO settings(name,value) VALUES('secret',?)", this.secret = randomHex(32));
+    if (!this.all('PRAGMA table_info(users)').some(c => c.name === 'sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
 
     /** user id -> { patrol, area, name, position, visited }. Positions live here only: never stored, gone when the patrol ends. */
     this.duty = new Map();
-    for (const p of this.all('SELECT * FROM patrols WHERE ended IS NULL')) {
-      const u = this.user(p.user_id);
-      if (u) this.duty.set(u.id, { patrol: p, area: u.area, name: short(u), position: null, visited: new Set(JSON.parse(p.visited)) });
-    }
     this.floor = new Map(); // radio channel -> { user, since, last }
     this.calls = new Map(); // user id -> call; both parties point at the same one
     this.recent = new Map(); // per-member request counts for this minute
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    ctx.blockConcurrencyWhile(() => this.open()); // nothing else runs until the database is unlocked
+  }
+
+  async open() {
+    try {
+      /** people: user id -> name, phone and address, readable in memory only. */
+      Object.assign(this, await unlock(this, this.env.DATA_KEY, randomHex(32)));
+    } catch (e) {
+      this.locked = true; // refuse everything rather than show or save wrong data
+      console.error(`The database could not be opened. ${e.message}`);
+      return;
+    }
+    for (const p of this.all('SELECT * FROM patrols WHERE ended IS NULL')) {
+      const u = this.user(p.user_id);
+      if (u) this.duty.set(u.id, { patrol: p, area: u.area, name: short(u), position: null, visited: new Set(JSON.parse(p.visited)) });
+    }
+    this.schedule();
   }
 
   // ---------------------------------------------------------------- database
   all(query, ...values) { return this.sql.exec(query, ...values).toArray(); }
   one(query, ...values) { return this.all(query, ...values)[0] ?? null; }
-  user(id) { return this.one('SELECT * FROM users WHERE id=?', id); }
+  user(id) { return this.full(this.one('SELECT * FROM users WHERE id=?', id)); }
+  /** A row from users with the personal details filled in. "lookup" is what the phone column holds. */
+  full(row) { return row && { ...row, lookup: row.phone, ...this.people.get(row.id) }; }
+  name(id) { return short(this.people.get(id)); }
+  lookup(phone) { return lookup(this.vault, phone); }
+  columns(id, details) { return columns(this.vault, id, details); }
+  hashPassword(password) { return hashPassword(this.vault, password); }
+  checkPassword(u, password) { return checkPassword(this.vault, u.pass, password); }
 
   /** Counts tries in a time window. These survive restarts, so waiting for the server to sleep does not reset them. */
   tries(name) { const t = this.one('SELECT * FROM tries WHERE name=?', name); return t && t.until > now() ? t.count : 0; }
@@ -69,6 +89,7 @@ export class Watch extends DurableObject {
 
   // ---------------------------------------------------------------- requests and connections
   async fetch(request) {
+    if (this.locked) return Response.json({ error: 'The watch server is locked. Tell your coordinator that DATA_KEY must be checked in Cloudflare.' }, { status: 503 });
     try {
       if (new URL(request.url).pathname === '/hub') return await this.connect(request);
       return await handle(this, request);
@@ -104,7 +125,7 @@ export class Watch extends DurableObject {
   sectionMembers(section) { return this.all("SELECT u.id FROM members m JOIN users u ON u.id=m.user_id WHERE m.section_id=? AND u.status='active'", section).map(u => u.id); }
 
   webSocketMessage(socket, data) {
-    if (typeof data !== 'string' || data.length > 9000) return;
+    if (this.locked || typeof data !== 'string' || data.length > 9000) return;
     let m; try { m = JSON.parse(data); } catch { return; }
     if (!Array.isArray(m)) return;
     const [id, method, a, b, c] = m, { user } = socket.deserializeAttachment(), channel = a === 'all' ? 'all' : 'section';
@@ -255,6 +276,7 @@ export class Watch extends DurableObject {
   }
   alarm() {
     const t = now();
+    if (this.locked) return this.ctx.storage.setAlarm((t + 3600) * 1000);
     for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
     for (const { id } of this.all('SELECT id FROM photos WHERE created<=? AND token NOT IN (SELECT token FROM incidents)', t - DAY)) this.deletePhoto(id);
     this.schedule();

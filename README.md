@@ -15,9 +15,24 @@ A push to `main` on GitHub goes live by itself once Cloudflare is connected. To 
 
 1. In the Cloudflare dashboard open Workers & Pages, choose Create, then import this repository. The name must be `community-watch`. Leave the build command empty and the deploy command as `npx wrangler deploy`.
 2. After the first deploy, open the Worker's Settings, then Variables and Secrets. Add a **Secret** called `SETUP_CODE` with a long code that nobody can guess.
-3. Open the site, sign up, and press "I have a coordinator setup code". That makes you the first coordinator. The code stops working once there is a coordinator.
+3. In the same place add a **Secret** called `DATA_KEY` (see below).
+4. Open the site, sign up, and press "I have a coordinator setup code". That makes you the first coordinator. The code stops working once there is a coordinator.
 
 Everyone after that signs up, passes the GPS check at home, and waits for a coordinator to approve them.
+
+## The encryption key (`DATA_KEY`)
+
+Names, phone numbers and addresses are encrypted (AES-256-GCM) with `DATA_KEY`, which is kept in Cloudflare's settings and not in the database. Passwords are hashed and then mixed with the same key, so a stolen database is not enough to guess them. Make a key with this command, which copies it to the clipboard:
+
+```powershell
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) | Set-Clipboard
+```
+
+- **Keep a copy in a password manager.** Without the key nobody can recover the details or sign in.
+- Existing members are converted by themselves when the key is first used, and keep their passwords.
+- Do not change or remove the key afterwards. The server then refuses all requests until the original key is back. Nothing is lost.
+- `/api/config` shows `"encrypted": true` once the key is in use.
+- Not encrypted this way: report text and photos, patrol notes, shifts. Cloudflare encrypts its disks, which covers those. Cloudflare can restore the database to any point in the last 30 days, so copies from before the key was added last that long.
 
 ## Run it on this computer
 

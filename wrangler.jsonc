@@ -1,4 +1,4 @@
-// Cloudflare settings. The setup code is a secret and is not in this file.
+// Cloudflare settings. The setup code and DATA_KEY are secrets and are not in this file.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "community-watch",

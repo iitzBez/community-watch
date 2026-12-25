@@ -47,19 +47,20 @@ const ctx = {
     setAlarm(t) { clearTimeout(alarmTimer); ctx.alarmAt = t; alarmTimer = setTimeout(() => { ctx.alarmAt = null; watch.alarm(); }, Math.min(2 ** 31 - 1, t - Date.now())); },
     deleteAlarm() { clearTimeout(alarmTimer); ctx.alarmAt = null; }
   },
+  blockConcurrencyWhile(work) { return ctx.ready = work(); },
   setWebSocketAutoResponse(pair) { auto = pair; }, getWebSocketAutoResponseTimestamp: s => s.pong,
   acceptWebSocket(s, tags) { s.tags = tags; accepted.add(s); },
   getWebSockets: tag => [...accepted].filter(s => tag === undefined || s.tags.includes(tag))
 };
 
-const env = { ...JSON.parse(document.getElementById('settings').textContent.replace(/^\s*\/\/.*$|\s\/\/ .*$/gm, '')).vars, TEST_MODE: 'true', SETUP_CODE: 'LOCALTEST1' };
+const env = { ...JSON.parse(document.getElementById('settings').textContent.replace(/^\s*\/\/.*$|\s\/\/ .*$/gm, '')).vars, TEST_MODE: 'true', SETUP_CODE: 'LOCALTEST1', DATA_KEY: 'only-for-tests-on-this-computer-0123456789' };
 let watch;
-env.WATCH = { idFromName: n => n, get: () => ({ fetch: r => watch.fetch(r) }) };
+env.WATCH = { idFromName: n => n, get: () => ({ fetch: async r => { await ctx.ready; return watch.fetch(r); } }) };
 const { default: worker, Watch } = await import('/__src/server/index.js');
 /** Starts a fresh server object with the same database and connections, as Cloudflare does after sleeping. */
-globalThis.restart = () => { clearInterval(watch?.timer); watch = globalThis.watch = new Watch(ctx, env); };
-restart();
-Object.assign(globalThis, { ctx, env, exec });
+globalThis.restart = () => { clearInterval(watch?.timer); watch = globalThis.watch = new Watch(ctx, env); return ctx.ready; };
+await restart();
+Object.assign(globalThis, { ctx, env, exec, worker });
 
 const bridge = new WebSocket(`ws://${location.host}/__bridge`);
 bridge.onopen = () => { document.getElementById('state').textContent = 'Running'; };
