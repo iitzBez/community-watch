@@ -6,7 +6,8 @@ import { DAY, Fail, now, hhmm, randomWord } from './util.js';
 
 export const SCHEMA = `CREATE TABLE IF NOT EXISTS outgoing(
   id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT, delay INTEGER NOT NULL DEFAULT 0, age INTEGER NOT NULL DEFAULT 0, placed INTEGER NOT NULL DEFAULT 0,
-  tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, created INTEGER NOT NULL)`;
+  tries INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL, created INTEGER NOT NULL);
+  DELETE FROM outgoing WHERE kind='closed'`; // closing an incident no longer sends a message; this drops any still waiting
 const CODE_LIFE = 900;
 
 // ---------------------------------------------------------------- settings
@@ -64,7 +65,7 @@ export const linkState = (w, area) => { const g = group(w, area); return { token
 
 // ---------------------------------------------------------------- the queue
 const seconds = v => Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 0), 30 * DAY) : 0;
-/** kind is report, photo (ref: photo id) or closed (ref: member id). Does nothing while no group is connected. */
+/** kind is report or photo (ref: photo id). Closing an incident sends nothing. Does nothing while no group is connected. */
 export function enqueue(w, area, token, kind, { ref = null, delay, age, placed } = {}) {
   if (!group(w, area)) return;
   w.all('INSERT INTO outgoing(token,kind,ref,delay,age,placed,next,created) VALUES(?,?,?,?,?,?,?,?)', token, kind, ref, seconds(delay), seconds(age), placed === true ? 1 : 0, now(), now());
@@ -105,9 +106,9 @@ function sendOne(w, m, i, g) {
     const photo = w.one('SELECT p.type, d.data FROM photos p JOIN photo_data d ON d.id=p.id WHERE p.id=?', m.ref);
     return photo ? call(w, 'sendPhoto', { chat_id: g.chat, disable_notification: true, ...reply }, photo) : null;
   }
-  const text = m.kind === 'closed' ? closedText(w, m, i) : reportText(w, m, i);
+  const text = reportText(w, m, i);
   const links = [i.lat != null && { text: '📍 Get directions', url: `https://www.google.com/maps/dir/?api=1&destination=${i.lat.toFixed(6)},${i.lon.toFixed(6)}` }, { text: '📄 Open report', url: `${g.origin}/i/${i.token}` }].filter(Boolean);
-  return call(w, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, ...(m.kind === 'report' && { reply_markup: { inline_keyboard: links.map(l => [l]) } }) });
+  return call(w, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, reply_markup: { inline_keyboard: links.map(l => [l]) } });
 }
 function reportText(w, m, i) {
   const u = w.people.get(i.user_id), who = `${u.first} ${u.last}`, sos = i.type === 'emergency', area = areas.get(i.area), duty = w.onDuty(i.user_id), min = s => Math.round(s / 60);
@@ -131,4 +132,3 @@ function reportText(w, m, i) {
 }
 /** A blank line between the parts, so that the message is easy to read on a phone. */
 const paragraphs = parts => parts.map(lines => lines.filter(x => typeof x === 'string').join('\n')).filter(Boolean).join('\n\n');
-const closedText = (w, m, i) => `✅ <b>Closed: ${E(TYPES[i.type])}</b>${i.outcome ? `\n\n${E(i.outcome)}` : ''}${w.people.has(m.ref) ? `\n\nBy ${E(w.name(m.ref))}` : ''}`;

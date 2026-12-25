@@ -30,7 +30,11 @@ export async function enter() {
   drawTestBar();
   const active = S.me?.status === 'active' && !S.me.mustChange;
   $('#gate').hidden = active; $('#shell').hidden = !active;
-  if (!active) { leave(); return gate(async me => { S.me = me; store.set('me', me); await enter(); }); }
+  if (!active) {
+    leave();
+    if (history.state?.view) history.replaceState({ guarded }, ''); // whoever signs in next starts on the map, not on the screen used before signing out
+    return gate(async me => { S.me = me; store.set('me', me); await enter(); });
+  }
   $('#gate').innerHTML = '';
   if (joined) return draw();
   joined = true;
@@ -42,6 +46,7 @@ export async function enter() {
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
+  ui.ready = true; checkInFirst(true); draw();
   zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
 }
@@ -91,7 +96,7 @@ async function loadDuty() {
   const before = S.duty.me;
   [S.duty] = await Promise.all([api('/duty'), loadStats()]);
   following(!!S.duty.me);
-  if (before && !S.duty.me) { ui.log = {}; toast('Your patrol has ended. Your location is no longer shared.'); }
+  if (before && !S.duty.me) { ui.log = {}; checkInFirst(); toast('Your patrol has ended. Your location is no longer shared.'); }
   draw(); drawMap();
 }
 async function loadBookings() {
@@ -156,11 +161,18 @@ async function sendFix(f) {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { stopLooking?.(); return stopTalking(); }
   if (stopFollowing) navigator.wakeLock?.request('screen').then(l => wakeLock = l).catch(() => {});
-  if (joined) { refreshAll(); warmLocation(); }
+  if (joined) { refreshAll().then(() => checkInFirst()); warmLocation(); }
 });
 
 // ================================================================ drawing
 const currentBooking = () => S.bookings.find(b => b.start <= now() && b.start + 3600 > now());
+/** On opening the app during a booked shift the map shows the check-in card, not a section that was looked at earlier. */
+function checkInFirst(starting) {
+  if (S.view !== 'map' || S.duty.me || !currentBooking() || !S.section || S.choosing && !starting) return;
+  S.section = null; S.choosing = false;
+  history.replaceState(here = { ...here, section: null, choosing: false }, '');
+  draw(); drawMap();
+}
 /** Joins back-to-back booked hours into shifts. */
 function shifts() {
   const out = [];
@@ -217,6 +229,7 @@ const views = {
       <button class="primary big" data-act="checkin">${icon('locate')} Check in</button><button class="quiet big" data-act="pick" data-id="${cur.section}">Show my section</button></section>`;
     if (s) return html`${top}<section class="card"><h1>Next shift in ${left(s.start)}</h1><p>${tag(s.section)} ${section(s.section).name}<br>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</p>
       <button class="primary big" data-act="pick" data-id="${s.section}">Show my section</button></section>`;
+    if (!ui.ready) return html`${top}<section class="card"><p>Loading your shifts</p></section>`;
     return html`${top}<section class="card"><h1>${S.me.sections.length ? 'No shifts booked' : 'Choose a section to walk'}</h1>
       <p>${S.me.sections.length ? 'Pick an hour that suits you.' : `Tap a number on the map. ${S.area.name} has ${S.area.sections.length} sections, each about 2 km on foot.`}</p>
       ${S.me.sections.length > 0 && html`<button class="primary big" data-go="shifts">Book a shift</button>`}</section>`;
@@ -363,7 +376,7 @@ function sectionCard(id) {
   if (st.mine && !log) loadLog(id);
   return html`<section class="card"><header>${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1><button class="iconbtn" data-act="unpick" aria-label="Close">${icon('close')}</button></header>
     <p>${plural(streetsOf(id).length, 'street')}, ${(s.length / 1000).toFixed(1)} km to walk. ${plural(st.members ?? 0, 'member')}, ${st.onDuty ? `${st.onDuty} on patrol now` : 'nobody on patrol now'}. ${st.bookedHours ?? 0} of the next 24 hours booked.</p>
-    <div class="row"><button class="primary" data-act="bookhere" data-id="${id}">Book a shift</button>${!st.mine && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
+    <div class="row">${!S.duty.me && currentBooking()?.section === id ? html`<button class="primary" data-act="checkin">${icon('locate')} Check in</button>` : html`<button class="primary" data-act="bookhere" data-id="${id}">Book a shift</button>`}${!st.mine && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
     <details><summary>Streets and when they were last walked</summary><ul class="streets">${streetsOf(id).map(x => html`<li><span>${streetName(x)}</span><span>${S.walked[x.id] ? ago(S.walked[x.id]) : 'Not yet'}</span></li>`)}</ul></details>
     ${st.mine && html`<details><summary>Recent patrols</summary>${log?.length ? html`<ul class="log">${log.map(p => html`<li><b>${p.name}</b> ${day(p.started)}, ${time(p.started)} to ${time(p.ended)}. ${p.walked} of ${p.total} streets walked.${p.note && html`<q>${p.note}</q>`}</li>`)}</ul>` : html`<p>No patrols yet.</p>`}</details>`}</section>`;
 }

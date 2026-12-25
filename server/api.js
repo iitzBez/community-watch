@@ -335,7 +335,6 @@ const routes = [
   ['POST', '/api/incidents/:token/close', ACTIVE, ({ w, u, p, b }) => {
     if (!w.one('UPDATE incidents SET closed=?, outcome=? WHERE token=? AND area=? AND closed IS NULL AND (user_id=? OR ?) RETURNING id', now(), clip(b.outcome, 500), p.token, u.area, u.id, u.coordinator)) throw notFound();
     w.sendArea(u.area, 'incident', p.token, false, u.id);
-    if (w.one('SELECT sent FROM incidents WHERE token=?', p.token).sent || telegram.waiting(w, p.token)) telegram.enqueue(w, u.area, p.token, 'closed', { ref: u.id });
     return {};
   }],
 

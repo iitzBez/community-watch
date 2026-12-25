@@ -85,10 +85,27 @@ export function toast(text, kind = '') {
   const el = document.createElement('div');
   el.className = `toast ${kind}`; el.textContent = text;
   el.onclick = () => el.remove();
+  el.shown = Date.now();
+  // Swipe it left, right or up to put it away.
+  let from = null;
+  el.onpointerdown = e => { from = [e.clientX, e.clientY]; el.setPointerCapture?.(e.pointerId); };
+  el.onpointermove = e => {
+    if (!from) return;
+    const x = e.clientX - from[0], y = Math.min(0, e.clientY - from[1]), side = Math.abs(x) > -y;
+    el.style.transform = side ? `translateX(${x}px)` : `translateY(${y}px)`;
+    el.style.opacity = Math.max(.2, 1 - (side ? Math.abs(x) / 250 : -y / 100));
+  };
+  el.onpointerup = e => { if (from && (Math.abs(e.clientX - from[0]) > 50 || e.clientY - from[1] < -25)) el.remove(); from = null; el.style.transform = el.style.opacity = ''; };
+  el.onpointercancel = () => { from = null; el.style.transform = el.style.opacity = ''; };
   $('#alerts').append(el);
   setTimeout(() => el.remove(), 7000);
   return el;
 }
+// A tap anywhere else also puts banners away. An alarm stays at least 2 seconds, so that a tap that was already on its way does not hide it.
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest?.('.toast')) return;
+  document.querySelectorAll('.toast').forEach(t => { if (!t.classList.contains('alarm') || Date.now() - t.shown > 2000) t.remove(); });
+}, true);
 
 /** Shows a dialog. Resolves to null when cancelled, otherwise an object with the field values. */
 export function ask({ title, text, fields = [], ok = 'OK', danger = false, cancel = 'Cancel' }) {
