@@ -2,9 +2,10 @@
 // Android lets the page open the phone's own install prompt. iPhones and iPads do not, so they get the steps.
 import { S, $, html, raw, store } from './core.js';
 
-const agent = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(agent);
+const agent = navigator.userAgent;
+export const ios = /iPhone|iPad|iPod/.test(agent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(agent);
 const insideApp = /FBAN|FBAV|Instagram|; wv\)/.test(agent); // Facebook and the like show pages in their own window, which cannot install
-const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+export const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const share = raw('<svg viewBox="0 0 24 24" aria-label="Share" role="img" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 6.500 12 2.500l4 4M8 10H5.500v11h13V10H16"/></svg>');
 const box = $('#install');
 let offer;
@@ -27,6 +28,9 @@ box.addEventListener('click', async e => {
   if (choice === 'yes') { const prompt = offer; offer = null; box.close(); await prompt.prompt().catch(() => {}); }
   if (choice === 'later') box.close();
 });
+
+/** The same steps, when someone asks for them. */
+export function showInstall() { draw(); box.showModal(); }
 
 /** Asks at most once a day, and never during a patrol, over another message or while someone is typing. */
 export async function offerInstall() {

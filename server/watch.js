@@ -5,6 +5,7 @@ import { handle, member } from './api.js';
 import { Fail, DAY, now, randomHex, short, validFix } from './util.js';
 import { unlock, lookup, columns, hashPassword, checkPassword } from './vault.js';
 import * as telegram from './telegram.js';
+import * as push from './push.js';
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -43,12 +44,14 @@ export class Watch extends DurableObject {
     this.sql = ctx.storage.sql;
     this.sql.exec(SCHEMA);
     this.sql.exec(telegram.SCHEMA);
+    this.sql.exec(push.SCHEMA);
     // Added after the first release, so databases that already exist need it too.
     const had = this.all('PRAGMA table_info(incidents)').map(c => c.name);
     for (const [name, type] of [['street', 'TEXT'], ['sent', 'INTEGER'], ['sent_chat', 'TEXT'], ['sent_message', 'INTEGER']]) if (!had.includes(name)) this.sql.exec(`ALTER TABLE incidents ADD COLUMN ${name} ${type}`);
     const columns = this.all('PRAGMA table_info(users)').map(c => c.name);
     if (!columns.includes('sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
     if (!columns.includes('temp')) this.sql.exec('ALTER TABLE users ADD COLUMN temp INTEGER'); // when a coordinator's temporary password runs out
+    if (!this.all('PRAGMA table_info(bookings)').some(c => c.name === 'reminded')) this.sql.exec('ALTER TABLE bookings ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0'); // see push.js
 
     /** user id -> { patrol, area, name, position, visited }. Positions live here only: never stored, gone when the patrol ends. */
     this.duty = new Map();
@@ -69,6 +72,7 @@ export class Watch extends DurableObject {
       console.error(`The database could not be opened. ${e.message}`);
       return;
     }
+    this.push = await push.openKeys(this).catch(e => { console.error(`No notifications. ${e.stack ?? e}`); return null; }); // the rest works without them
     for (const p of this.all('SELECT * FROM patrols WHERE ended IS NULL')) {
       const u = this.user(p.user_id);
       if (u) this.duty.set(u.id, { patrol: p, area: u.area, name: short(u), position: null, visited: new Set(JSON.parse(p.visited)) });
@@ -328,6 +332,9 @@ export class Watch extends DurableObject {
   /** Sends what is waiting for Telegram. One run at a time, so nothing goes out twice. */
   deliver() { return this.delivering ??= telegram.sendDue(this).catch(e => console.error(e.stack ?? e)).finally(() => { this.delivering = null; this.schedule(); }); }
 
+  /** Sends the shift reminders that are due, one run at a time. */
+  remind() { return this.reminding ??= push.remind(this).catch(e => { console.error(e.stack ?? e); this.remindAgain = now() + 60; }).finally(() => { this.reminding = null; this.schedule(); }); }
+
   // ---------------------------------------------------------------- clean-up
   /** A running timer stops Cloudflare from putting the server to sleep, which would drop positions, calls and radio turns. */
   keepAwake() { this.timer ??= setInterval(() => this.tick(), 3000); }
@@ -339,10 +346,10 @@ export class Watch extends DurableObject {
     if (!this.calls.size && !this.floor.size && ![...this.duty.values()].some(d => d.position)) { clearInterval(this.timer); this.timer = undefined; }
   }
 
-  /** Wakes the server when the next patrol runs out, a message must go out or a photo without a report is a day old, even if nobody is connected. */
+  /** Wakes the server when the next patrol runs out, a message or shift reminder must go out or a photo without a report is a day old, even if nobody is connected. */
   schedule() {
     const orphan = this.one('SELECT MIN(created) t FROM photos WHERE token NOT IN (SELECT token FROM incidents)').t;
-    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity);
+    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this));
     if (next < Infinity) this.ctx.storage.setAlarm(Math.max(next, now()) * 1000 + 1000); else this.ctx.storage.deleteAlarm();
   }
   async alarm() {
@@ -350,7 +357,7 @@ export class Watch extends DurableObject {
     if (this.locked) return this.ctx.storage.setAlarm((t + 3600) * 1000);
     for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
     for (const { id } of this.all('SELECT id FROM photos WHERE created<=? AND token NOT IN (SELECT token FROM incidents)', t - DAY)) this.deletePhoto(id);
-    await this.deliver(); // also sets the next alarm
+    await Promise.all([this.remind(), this.deliver()]); // these also set the next alarm
   }
   deletePhoto(id) { this.all('DELETE FROM photo_data WHERE id=?', id); this.all('DELETE FROM photos WHERE id=?', id); }
 }

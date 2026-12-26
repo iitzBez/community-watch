@@ -4,7 +4,8 @@ import { initMap, drawMap, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSiz
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
-import { offerInstall } from './install.js';
+import { offerInstall, showInstall } from './install.js';
+import { checkReminders, turnOn, turnOff } from './reminders.js';
 import { Hub } from './hub.js';
 import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
@@ -48,6 +49,7 @@ export async function enter() {
   await connect();
   await refreshAll();
   ui.ready = true; checkInFirst(true); draw();
+  checkReminders(true).then(draw);
   zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
 }
@@ -172,7 +174,7 @@ document.addEventListener('visibilitychange', () => {
     if (hiddenAt && away >= 1 && S.duty.me?.ends > now()) toast(`Your location was not shared for ${away} min, because the app was not on the screen. Use pocket mode instead of locking your phone.`);
   }
   if (joined) {
-    hub?.check(); refreshAll().then(() => checkInFirst()); warmLocation(); }
+    hub?.check(); refreshAll().then(() => checkInFirst()); checkReminders().then(draw); warmLocation(); }
 });
 
 // ================================================================ drawing
@@ -239,7 +241,7 @@ const views = {
       <p>Go to your section, then check in. Your phone sends its location once to prove you are there.</p>
       <button class="primary big" data-act="checkin">${icon('locate')} Check in</button><button class="quiet big" data-act="pick" data-id="${cur.section}">Show my section</button></section>`;
     if (s) return html`${top}<section class="card"><h1>Next shift in ${left(s.start)}</h1><p>${tag(s.section)} ${section(s.section).name}<br>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</p>
-      <button class="primary big" data-act="pick" data-id="${s.section}">Show my section</button></section>`;
+      <button class="primary big" data-act="pick" data-id="${s.section}">Show my section</button>${reminderNote()}</section>`;
     if (!ui.ready) return html`${top}<section class="card"><p>Loading your shifts</p></section>`;
     return html`${top}<section class="card"><h1>${S.me.sections.length ? 'No shifts booked' : 'Choose a section to walk'}</h1>
       <p>${S.me.sections.length ? 'Pick an hour that suits you.' : `Tap a number on the map. ${S.area.name} has ${S.area.sections.length} sections, each about 2 km on foot.`}</p>
@@ -253,7 +255,7 @@ const views = {
     const slots = (ui.slots ?? []).filter(s => s.start + 3600 > now());
     return html`<h1>Shifts</h1>
       ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}</div>
-        <button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></li>`)}</ul>`}
+        <button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></li>`)}</ul>${reminderNote()}`}
       <h2>Book a shift</h2>
       <p class="label">Section in ${S.area.name}</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
@@ -314,6 +316,8 @@ const views = {
       ${m.coordinator && html`<div class="stack"><button class="primary big" data-go="coordinator">Manage members</button><button class="quiet big" data-act="live">Live patrols</button></div>`}
       <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
+      <h2>Shift reminders</h2>${S.reminders === 'on' ? html`<p>On. This phone reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
+        <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show reminders. Use Chrome on Android, or Safari on an iPhone.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
       <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, with members of that section and the coordinators of your ward. It is never stored.</p>
@@ -345,6 +349,13 @@ const views = {
       ${ui.audit?.length > 0 && html`<details class="person fold" id="audit"><summary><h2>Coordinator actions</h2><span>${ui.audit.length}</span></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
   }
 };
+
+/** Says why this phone does not remind the member of shifts, and what to do about it. Nothing while reminders are on. */
+function reminderNote() {
+  const note = { off: ['Shift reminders are off on this phone.', 'remind', 'Turn on reminders'], install: ['An iPhone can only remind you of shifts once Watch It is on your home screen.', 'install', 'Show me how'],
+    blocked: ['This phone blocks notifications from Watch It, so it cannot remind you of shifts. Allow them in the settings of your phone or browser.'] }[S.reminders];
+  return note && html`<div class="remind"><p>${note[0]}</p>${note[1] && html`<button class="primary small" data-act="${note[1]}">${note[2]}</button>`}</div>`;
+}
 
 /** Where the watch's bot sends reports. Everyone in that group sees them. */
 function telegramCard() {
@@ -532,22 +543,25 @@ const actions = {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }
   },
+  remind: async b => { b.textContent = 'One moment'; drawn = ''; try { await turnOn(); toast('Reminders are on. A test notification is on its way.'); } finally { draw(); } },
+  unremind: async () => { await turnOff(); draw(); toast('This phone no longer reminds you of shifts.'); },
+  install: () => showInstall(),
   password: async () => {
     const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password, at least 10 characters', type: 'password', autocomplete: 'new-password' }] });
-    if (r) { await api('/me/password', r); toast('Password changed. Other devices were signed out.'); }
+    if (r) { await api('/me/password', r); await checkReminders(true); toast('Password changed. Other devices were signed out.'); }
   },
   others: async () => {
     if (!await ask({ title: 'Sign out your other devices?', text: 'Do this if you lost a phone or signed in on one that is not yours. This phone stays signed in.', ok: 'Sign them out' })) return;
-    await api('/me/signout-others', {}); toast('Your other devices were signed out.');
+    await api('/me/signout-others', {}); await checkReminders(true); toast('Your other devices were signed out.');
   },
   logout: async () => {
     if (S.duty.me && !await ask({ title: 'Sign out during your patrol?', text: 'This ends your patrol.', ok: 'Sign out', danger: true })) return;
     if (S.duty.me) await api('/duty/end', {});
-    await api('/logout', {}); clearAndReload();
+    await turnOff(); await api('/logout', {}); clearAndReload();
   },
   delete: async () => {
     const r = await ask({ title: 'Delete your account?', text: 'This removes your details, shifts, patrols, reports and photos. It cannot be undone.', ok: 'Delete account', danger: true, fields: [{ name: 'password', label: 'Your password', type: 'password', autocomplete: 'current-password' }] });
-    if (r) { await api('/me/delete', r); clearAndReload(); }
+    if (r) { await api('/me/delete', r); await turnOff(); clearAndReload(); }
   },
   tgstart: async () => {
     const r = await ask({ title: 'Connect a Telegram group?', text: 'Everyone in that group will see all reports, with photos and names.', ok: 'Continue', fields: myPassword });
@@ -608,5 +622,8 @@ function drawTestBar() {
   bar.innerHTML = html`<label>Test mode. Pretend location <select data-change="pretend"><option value="real">Off, use real GPS</option><option value="home">At my home street</option><option value="walk">Walking my section</option><option value="far">Far away, in the city centre</option></select></label>`;
 }
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { S.section = null; go('map'); drawMap(); } }); // a tap on a reminder
+}
 boot();

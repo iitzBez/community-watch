@@ -2,6 +2,7 @@
 import { areas, wardsIn, findWard } from './areas.js';
 import { reportPage, TYPES } from './report-page.js';
 import * as telegram from './telegram.js';
+import * as push from './push.js';
 import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
@@ -81,7 +82,7 @@ const OPEN = null, ANY = { active: false }, ACTIVE = {}, COORDINATOR = { coordin
 const routes = [
   ['GET', '/api/config', OPEN, ({ w }) => ({
 
-    encrypted: !!w.vault, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
+    encrypted: !!w.vault, pushKey: w.push?.open ?? null, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
     areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city, province: file.province, setup: setupOpen(w, file.id) }))
   })],
   ['GET', '/api/areas/:id', OPEN, ({ p }) => { if (!areas.has(p.id)) throw notFound(); return areas.get(p.id).file; }],
@@ -134,6 +135,7 @@ const routes = [
     if (u) {
       w.all('DELETE FROM revoked WHERE until<?', now());
       w.all('INSERT OR IGNORE INTO revoked(mac,until) VALUES(?,?)', u.mac, u.expires);
+      w.all('DELETE FROM push WHERE user_id=? AND mac=?', u.id, u.mac);
       w.disconnect(u.id, u.mac);
     }
     return signOut(request);
@@ -175,13 +177,23 @@ const routes = [
     return signIn(w, request, changed, meDto(w, w.full(changed)));
   }, 'auth'],
 
+  // Reminders on this phone. The app repeats this at every start, because browsers sometimes give a phone a new address.
+  ['POST', '/api/me/push', ACTIVE, async ({ w, u, b, url }) => {
+    if (b.off) { w.all('DELETE FROM push WHERE user_id=? AND endpoint=?', u.id, text(b.endpoint)); return {}; }
+    const { known } = await push.subscribe(w, u, b, url.origin);
+    if (known && !b.test) return {};
+    const { sent } = await push.notify(w, u.id, { title: 'Shift reminders are on', body: 'This phone reminds you 30 minutes before a shift, and when it starts.', tag: 'shift' }, 300, new URL(b.endpoint).href);
+    if (!sent) throw new Fail('The reminder service did not answer. Try again in a minute.', 502);
+    return {};
+  }, 'user'],
+
   ['POST', '/api/me/delete', ANY, async ({ w, u, b, request }) => {
     await confirm(w, u, b.password, 'Your password is wrong.');
     w.endPatrol(u.id);
     w.ctx.storage.transactionSync(() => {
       w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE user_id=?)', u.id);
       for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
-      for (const table of ['members', 'bookings', 'patrols', 'incidents']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
+      for (const table of ['members', 'bookings', 'patrols', 'incidents', 'push']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
       w.all('DELETE FROM users WHERE id=?', u.id);
     });
     w.people.delete(u.id);
@@ -242,6 +254,7 @@ const routes = [
       }
     });
     updateEnd(w, u.id);
+    w.schedule(); // for the reminder
     w.sendArea(u.area, 'bookings');
     return {};
   }],

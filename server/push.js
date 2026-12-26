@@ -1,0 +1,100 @@
+// Notifications on members' phones, also when the app is closed: the browsers' own Web Push, which is free.
+// Each message is encrypted for one phone (RFC 8291), so Google, Apple or Mozilla pass it on without reading it.
+import { Fail, SLOT, now, hhmm, text } from './util.js';
+import { areas } from './areas.js';
+
+export const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS push(endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, stamp TEXT NOT NULL, mac TEXT NOT NULL, key TEXT NOT NULL, auth TEXT NOT NULL, origin TEXT NOT NULL, created INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS ix_push_user ON push(user_id);`;
+// The server calls these addresses, so only the browsers' own push services are accepted.
+const SERVICES = /^(fcm\.googleapis\.com|([\w-]+\.)*push\.apple\.com|([\w-]+\.)*push\.services\.mozilla\.com|([\w-]+\.)*notify\.windows\.com)$/;
+const BEFORE = 30 * 60, LATE = 15 * 60; // a reminder half an hour before a shift, and one at the start that is still useful this much later
+const MAX_PHONES = 5, BATCH = 6;        // the free plan allows 50 outgoing requests at a time, and Telegram needs some
+
+const utf8 = s => new TextEncoder().encode(s);
+const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const join = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
+
+// ---------------------------------------------------------------- the server's own key pair, which proves to the push services that messages come from here
+/** Made once and kept sealed in the database. Phones are tied to it, so it must stay the same. */
+export async function openKeys(w) {
+  const name = w.vault ? 'push_sealed' : 'push', saved = n => w.one('SELECT value FROM settings WHERE name=?', n)?.value, sealed = saved('push_sealed'), plain = saved('push');
+  let jwk = sealed ? await w.vault.unseal('push', sealed) : plain ? JSON.parse(plain) : null;
+  if (!jwk) { const { kty, crv, x, y, d } = await crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])).privateKey); jwk = { kty, crv, x, y, d }; }
+  if (!saved(name)) { w.all('INSERT INTO settings(name,value) VALUES(?,?)', name, w.vault ? await w.vault.seal('push', jwk) : JSON.stringify(jwk)); if (w.vault) w.all("DELETE FROM settings WHERE name='push'"); }
+  return { open: b64(join(Uint8Array.of(4), unb64(jwk.x), unb64(jwk.y))), secret: await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']) };
+}
+async function permit(keys, endpoint, origin) {
+  const part = o => b64(utf8(JSON.stringify(o))), body = `${part({ typ: 'JWT', alg: 'ES256' })}.${part({ aud: new URL(endpoint).origin, exp: now() + 12 * 3600, sub: origin })}`;
+  return `vapid t=${body}.${b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keys.secret, utf8(body)))}, k=${keys.open}`;
+}
+
+// ---------------------------------------------------------------- encryption for one phone (RFC 8291 and 8188)
+export async function encrypt(message, phoneKey, auth, own, salt = crypto.getRandomValues(new Uint8Array(16))) {
+  own ??= await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']); // a new pair for every message
+  const theirs = unb64(phoneKey), mine = new Uint8Array(await crypto.subtle.exportKey('raw', own.publicKey));
+  const derive = async (secret, salt, info, length) => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveBits']), length * 8));
+  const shared = await crypto.subtle.deriveBits({ name: 'ECDH', public: await crypto.subtle.importKey('raw', theirs, { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, own.privateKey, 256);
+  const secret = await derive(shared, unb64(auth), join(utf8('WebPush: info\0'), theirs, mine), 32);
+  const key = await crypto.subtle.importKey('raw', await derive(secret, salt, utf8('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['encrypt']);
+  const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: await derive(secret, salt, utf8('Content-Encoding: nonce\0'), 12) }, key, join(utf8(message), Uint8Array.of(2)));
+  return join(salt, Uint8Array.of(0, 0, 16, 0, mine.length), mine, new Uint8Array(sealed)); // 4096: the record size
+}
+
+// ---------------------------------------------------------------- phones
+export async function subscribe(w, u, b, origin) {
+  let url; try { url = new URL(text(b.endpoint)); } catch { /* refused below */ }
+  const size = v => { try { return unb64(text(v)); } catch { return []; } }, key = size(b.key), auth = size(b.auth);
+  if (url?.protocol !== 'https:' || url.port || !SERVICES.test(url.hostname) || url.href.length > 1000 || key.length !== 65 || key[0] !== 4 || auth.length !== 16) throw new Fail('This browser cannot receive reminders.');
+  try { await crypto.subtle.importKey('raw', key, { name: 'ECDH', namedCurve: 'P-256' }, false, []); } catch { throw new Fail('This browser cannot receive reminders.'); }
+  if (w.user(u.id)?.stamp !== u.stamp) throw new Fail('Please sign in.', 401); // may have changed meanwhile
+  const known = w.one('SELECT 1 FROM push WHERE endpoint=? AND user_id=?', url.href, u.id);
+  w.all(`INSERT INTO push(endpoint,user_id,stamp,mac,key,auth,origin,created) VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, stamp=excluded.stamp, mac=excluded.mac, key=excluded.key, auth=excluded.auth, origin=excluded.origin, created=excluded.created`, url.href, u.id, u.stamp, u.mac, b64(key), b64(auth), origin, now());
+  w.all('DELETE FROM push WHERE user_id=? AND endpoint NOT IN (SELECT endpoint FROM push WHERE user_id=? ORDER BY created DESC, rowid DESC LIMIT ?)', u.id, u.id, MAX_PHONES);
+  w.schedule();
+  return { known: !!known };
+}
+/** The phones that may still get messages. Signing out other devices or a new password changes the stamp, which cuts off the rest. */
+const phones = (w, user) => w.all("SELECT p.* FROM push p JOIN users u ON u.id=p.user_id AND u.stamp=p.stamp WHERE p.user_id=? AND u.status='active' AND u.temp IS NULL", user);
+
+/** Sends to every phone of a member. True when at least one push service took it, or when trying again is of no use. */
+export async function notify(w, user, message, seconds, only) {
+  const results = await Promise.all(phones(w, user).filter(p => !only || p.endpoint === only).map(async p => {
+    try {
+      const r = await fetch(p.endpoint, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), body: await encrypt(JSON.stringify(message), p.key, p.auth),
+        headers: { Authorization: await permit(w.push, p.endpoint, p.origin), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(seconds), Urgency: 'high' } }); // high wakes a sleeping phone
+      if (r.ok) return 'sent';
+      if (r.status === 404 || r.status === 410) { w.all('DELETE FROM push WHERE endpoint=? AND created=?', p.endpoint, p.created); return 'gone'; } // removed on the phone
+      console.error(`A notification was refused: ${r.status} ${new URL(p.endpoint).hostname} ${(await r.text()).slice(0, 200)}`);
+      return r.status === 429 || r.status >= 500 ? 'later' : 'refused';
+    } catch (e) { console.error(`A notification was not sent. ${e.message}`); return 'later'; }
+  }));
+  return { sent: results.includes('sent'), retry: !results.includes('sent') && results.includes('later') };
+}
+
+// ---------------------------------------------------------------- shift reminders
+// bookings.reminded: 1 = told beforehand, 2 = told at the start. Back-to-back hours in one section are one shift.
+const upcoming = w => w.all(`SELECT b.* FROM bookings b WHERE b.start>? AND b.start<=? AND b.reminded<2 AND EXISTS(SELECT 1 FROM push p JOIN users u ON u.id=p.user_id AND u.stamp=p.stamp WHERE p.user_id=b.user_id AND u.status='active' AND u.temp IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM bookings e WHERE e.user_id=b.user_id AND e.section_id=b.section_id AND e.start=b.start-${SLOT}) ORDER BY b.start, b.id`, now() - LATE, now() + 60 * 86400);
+const dueAt = b => b.reminded === 0 && now() < b.start ? b.start - BEFORE : b.start;
+
+/** When the server must wake up for the next reminder. */
+export const nextReminder = w => Math.max(w.remindAgain ?? 0, Math.min(Infinity, ...upcoming(w).map(dueAt)));
+
+export async function remind(w) {
+  if ((w.remindAgain ?? 0) > now()) return;
+  w.remindAgain = 0;
+  await Promise.all(upcoming(w).filter(b => dueAt(b) <= now()).slice(0, BATCH).map(async b => {
+    const started = now() >= b.start, section = areas.get(w.user(b.user_id).area).sections.get(b.section_id).name;
+    w.all('UPDATE bookings SET reminded=? WHERE id=?', started ? 2 : 1, b.id); // before sending, so that nothing goes out twice
+    if (started && w.onDuty(b.user_id)?.patrol.section_id === b.section_id) return;
+    let end = b.start; while (w.one('SELECT 1 FROM bookings WHERE user_id=? AND section_id=? AND start=?', b.user_id, b.section_id, end)) end += SLOT;
+    const minutes = Math.ceil((b.start - now()) / 60), hours = `${hhmm(b.start)} to ${hhmm(end)}`;
+    const message = started ? { title: 'Your shift has started', body: `${section}, ${hours}. Go to your section and check in.` }
+      : { title: `Your shift starts in ${minutes} min`, body: `${section}, ${hours}.` };
+    const { retry } = await notify(w, b.user_id, { ...message, tag: 'shift' }, started ? LATE : b.start - now());
+    if (retry) { w.all('UPDATE bookings SET reminded=? WHERE id=?', b.reminded, b.id); w.remindAgain = now() + 60; }
+  }));
+}

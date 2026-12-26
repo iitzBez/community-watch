@@ -243,3 +243,5 @@ dialog::backdrop { background: #0f0c18a0; } dialog h2 { margin-top: 0; font-size
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 form + .big { margin-top: 10px; }
+.remind { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 14px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.remind p { flex: 1 1 180px; margin: 0 !important; }

@@ -55,7 +55,10 @@ const ctx = {
 
 // ---- Telegram: nothing leaves this computer. telegram.log shows what was sent; set telegram.fail to an answer to pretend an error.
 const realFetch = fetch, telegram = globalThis.telegram = { log: [], updates: [], fail: null };
+// Push services: push.log shows what was sent; set push.status to pretend an error, or push.real to really send.
+const push = globalThis.push = { log: [], status: 201, real: false };
 globalThis.fetch = async (url, options) => {
+  if (options?.headers?.TTL && !push.real) { push.log.push({ url: String(url), headers: options.headers, body: options.body, at: Date.now() }); return new Real(null, { status: push.status }); }
   if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, options);
   const method = String(url).split('/').pop(), fields = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body);
   if (telegram.fail === 'offline') throw new TypeError('offline');
