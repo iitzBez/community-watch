@@ -2,12 +2,12 @@
 @font-face { font-family: Overpass; src: url(/fonts/overpass.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: light dark;
-  --bg: #f5f3fa; --panel: #fff; --ink: #1e1930; --soft: #615a78; --line: #dcd7e8; --fill: #ebe7f4;
+  --bg: #f5f3fa; --panel: #fff; --ink: #1e1930; --soft: #615a78; --line: #cbc4dc; --fill: #ebe7f4;
   --brand: #5b3ba6; --on-brand: #fff; --lime: #d3f03a; --on-lime: #1b2004; --red: #c8202f; --amber: #8a5200;
   --r: 10px; --nav: 52px; --shadow: 0 6px 24px #1e193029;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #15121f; --panel: #1f1b2d; --ink: #efecf8; --soft: #aaa3c2; --line: #373050; --fill: #2b2540; --brand: #b79bf5; --on-brand: #1c1035; --red: #d93343; --amber: #f3b661; --shadow: 0 6px 24px #0008; }
+  :root { --bg: #15121f; --panel: #1f1b2d; --ink: #efecf8; --soft: #aaa3c2; --line: #4b4269; --fill: #2b2540; --brand: #b79bf5; --on-brand: #1c1035; --red: #d93343; --amber: #f3b661; --shadow: 0 6px 24px #0008; }
   .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.85) saturate(.5); }
 }
 * { box-sizing: border-box; }
@@ -260,3 +260,22 @@ form + .big { margin-top: 10px; }
 .remind p { flex: 1 1 180px; margin: 0 !important; }
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; } .stats div { background: var(--fill); border-radius: var(--r); padding: 7px 11px 5px; } .stats b { display: block; font-size: 1.15rem; font-weight: 800; } .stats span { font-size: .88rem; line-height: 1.3; }
 .person h4 { margin: 14px 0 0; font-size: 1rem; } .past { margin: 4px 0 0; } .past li { align-items: flex-start; } .past .warn { margin: 0; padding: 0; background: none; }
+
+/* ---- separators: which tab is open, and where one part stops and the next starts */
+#nav { border-top-width: 1.5px; }
+#nav button:not(.report) + button:not(.report)::before { content: ''; position: absolute; left: 0; top: 22%; bottom: 22%; width: 1px; background: var(--line); }
+#nav [aria-current]:not(.report) { background: color-mix(in srgb, var(--brand) 13%, transparent); box-shadow: inset 0 3px 0 var(--brand); font-weight: 800; }
+#view > h2, #view > section:not(.ward, .card) > h2 { border-top: 1px solid var(--line); padding-top: 12px; }
+.switch, .days button, .stats div { border: 1px solid var(--line); }
+.switch { gap: 3px; } .switch [aria-pressed=true] { box-shadow: 0 0 0 1px var(--brand), 0 1px 4px #0003; color: var(--brand); }
+.days [aria-pressed=true] { border-color: var(--ink); }
+.onduty .switch { border-color: #0000003d; } .onduty .switch [aria-pressed=true] { box-shadow: none; }
+.card { border: 1px solid var(--line); } .card.onduty { border-color: #00000040; }
+.card > header { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.card details { border-top: 1px solid var(--line); margin: 8px 0 0; }
+.onduty h1 + p { border-bottom: 1px solid #00000033; padding-bottom: 7px; } .card.onduty details { border: 0; margin: 0; }
+.incident header { border-bottom: 1px solid var(--line); padding-bottom: 5px; margin-bottom: 6px; }
+.incident .row { border-top: 1px solid var(--line); padding-top: 9px; }
+.page > header { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+#view > .list:has(+ h2) > li:last-child { border-bottom: 0; }
+#report .field { border-top: 1px solid var(--line); padding-top: 10px; }
