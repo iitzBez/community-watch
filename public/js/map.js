@@ -47,7 +47,7 @@ export function initMap(pick, onLocate) {
     streets.push({ s, line });
   }
   for (const s of S.area.sections)
-    badges[s.id] = L.marker(centres[s.id], { icon: L.divIcon({ className: 'badge', iconSize: [28, 28] }), title: s.name, keyboard: true })
+    badges[s.id] = L.marker(centres[s.id], { icon: L.divIcon({ className: 'badge', iconSize: [26, 26] }), title: s.name, keyboard: true })
       .addTo(map).on('click', () => onPick(s.id));
   map.on('click', e => {
     let best = null, min = 45;

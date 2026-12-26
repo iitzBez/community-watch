@@ -421,7 +421,7 @@ function historyOf(id) {
   const year = t => iso(t).slice(0, 4), date = t => day(t) + (year(t) === year(now()) ? '' : ` ${year(t)}`), span = (a, b) => `${time(a)} to ${time(b)}`;
   const minutes = Math.round(h.seconds / 60), stat = (n, text) => html`<div><b>${n}</b><span>${text}</span></div>`;
   return html`<div class="stats">${stat(h.patrols, h.patrols === 1 ? 'patrol completed' : 'patrols completed')}${stat(minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`, 'on patrol')}${stat(h.booked ? `${h.kept} of ${h.booked}` : '0', 'booked hours completed')}${stat(h.streets, h.streets === 1 ? 'street walked' : 'streets walked')}</div>
-    <p class="meta">Since joining on ${date(h.joined)}.</p>
+    <p class="meta">Joined: ${date(h.joined)}</p>
     ${h.list.length > 0 && html`<details class="past" id="h-${id}"><summary>Dates, times and streets</summary><ul class="list">${h.list.map(p => html`<li>${p.section && tag(p.section)}<div><b>${date(p.from)}</b><br>${p.missed ? html`<span class="warn">Booked ${span(p.from, p.to)}, did not check in</span><small>${p.name}</small>` : html`${span(p.from, p.to)}, ${p.name}
       <small>${p.booked ? `Booked ${span(...p.booked)}. ` : ''}${p.walked} of ${plural(p.total, 'street')} walked${p.streets?.length ? `: ${p.streets.join(', ')}` : ''}.${p.walked > 0 && !p.streets ? ' The street names were not kept yet.' : ''}</small>${p.note && html`<small class="text">Note: ${p.note}</small>`}`}</div></li>`)}</ul>${h.more && html`<p class="meta">Only the latest 200 patrols are listed. The totals cover all of them.</p>`}</details>`}`;
 }
@@ -430,11 +430,10 @@ function patrolCard() {
   const d = S.duty.me, streets = streetsOf(d.section), done = streets.filter(s => (S.duty.coverage?.[s.id] ?? 0) >= 60).length;
   const partners = S.duty.people.filter(p => p.section === d.section && p.user !== S.me.id);
   return html`<section class="card onduty"><h1>On patrol until ${time(d.ends)}</h1><p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? `With ${partners.map(p => p.name).join(', ')}.` : 'You are alone in this section.'}</p>
-    <button id="ptt" class="${pttClass()}">${icon('mic')}<div><span>${pttText()}</span><small id="radio-status" aria-live="polite">${radioStatus()}</small></div></button>
-    ${channelSwitch()}
+    <div class="radio"><button id="ptt" class="${pttClass()}">${icon('mic')}<div><span>${pttText()}</span><small id="radio-status" aria-live="polite">${radioStatus()}</small></div></button>${channelSwitch()}</div>
     <div class="trio"><button class="outline" data-act="calllist">${icon('phone')}Call</button><button class="outline" data-act="pocket">${icon('lock')}Pocket mode</button><button class="outline" data-act="end">${icon('close')}End patrol</button></div>
-    <details><summary>Streets</summary><ul class="streets">${streets.map(s => { const c = S.duty.coverage?.[s.id] ?? 0; return html`<li><span>${streetName(s)}</span><meter min="0" max="100" value="${c}" aria-label="${streetName(s)}"></meter><span>${c >= 60 ? 'Walked' : `${c}%`}</span></li>`; })}</ul></details>
-    <p class="small">Do not lock your phone. Use pocket mode instead.</p></section>`;
+    <p class="small">Use pocket mode, not the lock button.</p>
+    <details><summary>Streets</summary><ul class="streets">${streets.map(s => { const c = S.duty.coverage?.[s.id] ?? 0; return html`<li><span>${streetName(s)}</span><meter min="0" max="100" value="${c}" aria-label="${streetName(s)}"></meter><span>${c >= 60 ? 'Walked' : `${c}%`}</span></li>`; })}</ul></details></section>`;
 }
 const channelSwitch = () => html`<div class="switch" role="group" aria-label="Channel">${[['section', 'My section'], ['all', 'All patrols']].map(([k, v]) => html`<button data-act="channel" data-id="${k}" aria-pressed="${String(radio.channel === k)}">${v}</button>`)}</div>`;
 const callRow = p => html`<li>${tag(p.section)}<div><b>${p.name}</b><br>Until ${time(p.ends)}</div><button class="primary small" data-act="dial" data-id="${p.user}" aria-label="Call ${p.name}">${icon('phone')} Call</button></li>`;
