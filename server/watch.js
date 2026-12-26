@@ -6,6 +6,7 @@ import { Fail, DAY, now, randomHex, short, validFix } from './util.js';
 import { unlock, lookup, columns, hashPassword, checkPassword } from './vault.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
+import { addStreets, names } from './history.js';
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -52,6 +53,7 @@ export class Watch extends DurableObject {
     if (!columns.includes('sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
     if (!columns.includes('temp')) this.sql.exec('ALTER TABLE users ADD COLUMN temp INTEGER'); // when a coordinator's temporary password runs out
     if (!this.all('PRAGMA table_info(bookings)').some(c => c.name === 'reminded')) this.sql.exec('ALTER TABLE bookings ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0'); // see push.js
+    addStreets(this);
 
     /** user id -> { patrol, area, name, position, visited }. Positions live here only: never stored, gone when the patrol ends. */
     this.duty = new Map();
@@ -205,7 +207,7 @@ export class Watch extends DurableObject {
     if (!d) return;
     this.duty.delete(user);
     const p = d.patrol, ended = Math.min(now(), p.ends), streets = Object.entries(this.coverage(d)), walked = streets.filter(([, percent]) => percent >= 60);
-    this.all("UPDATE patrols SET ended=?, note=?, streets_walked=?, streets_total=?, visited='[]' WHERE id=?", ended, note, walked.length, streets.length, p.id);
+    this.all("UPDATE patrols SET ended=?, note=?, streets_walked=?, streets_total=?, streets=?, visited='[]' WHERE id=?", ended, note, walked.length, streets.length, names(areas.get(d.area), walked.map(([id]) => id)), p.id);
     for (const [street] of walked) this.all('INSERT INTO walked(street_id,at) VALUES(?,?) ON CONFLICT(street_id) DO UPDATE SET at=excluded.at', street, ended);
     this.hangUp(user, 'ended');
     for (const [key, f] of [...this.floor]) if (f.user === user) this.release(user, key);

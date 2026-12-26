@@ -1,0 +1,41 @@
+// What a member has done since joining: finished patrols and booked hours that were missed. For the member's own profile and for the coordinators of the ward.
+import { areas } from './areas.js';
+import { now, SLOT } from './util.js';
+
+const LISTED = 200; // the totals always cover everything
+const label = s => s.part ? `${s.name} (${s.part})` : s.name;
+/** Names of streets, kept with the patrol as text, so that a later change to the sections does not rewrite history. */
+export const names = (area, ids) => JSON.stringify(area.file.streets.filter(s => ids.includes(s.id)).map(label).sort());
+
+/** Patrols from before the names were kept: "walked" still knows the last time of each street. Only filled in when that explains every street the patrol counted. */
+export function addStreets(w) {
+  if (w.all('PRAGMA table_info(patrols)').some(c => c.name === 'streets')) return;
+  w.sql.exec('ALTER TABLE patrols ADD COLUMN streets TEXT');
+  const last = new Map(w.all('SELECT street_id, at FROM walked').map(r => [r.street_id, r.at]));
+  for (const p of w.all('SELECT id, section_id, ended, streets_walked FROM patrols WHERE ended IS NOT NULL')) {
+    const area = [...areas.values()].find(a => a.sections.has(p.section_id));
+    const ids = area?.streets(p.section_id).map(s => s.id).filter(id => last.get(id) === p.ended) ?? [];
+    if (area && ids.length === p.streets_walked) w.all('UPDATE patrols SET streets=? WHERE id=?', names(area, ids), p.id);
+  }
+}
+
+export function history(w, u) {
+  const at = id => { const s = areas.get(u.area).sections.get(id); return { section: s ? id : null, name: s?.name ?? 'A former section' }; };
+  const patrols = w.all('SELECT * FROM patrols WHERE user_id=? AND ended IS NOT NULL ORDER BY started DESC', u.id);
+  // An hour counts as completed when the member was checked in at some time during it. The hour that is busy now does not count yet.
+  const booked = w.all(`SELECT b.section_id, b.start, EXISTS(SELECT 1 FROM patrols p WHERE p.user_id=b.user_id AND p.section_id=b.section_id
+      AND p.started<b.start+${SLOT} AND COALESCE(p.ended,p.ends)>b.start) kept FROM bookings b WHERE b.user_id=? AND b.start<=? ORDER BY b.start`, u.id, now() - SLOT);
+  const list = patrols.slice(0, LISTED).map(p => {
+    const hours = w.all('SELECT start FROM bookings WHERE user_id=? AND section_id=? AND start<? AND start>? ORDER BY start', u.id, p.section_id, p.ended, p.started - SLOT);
+    return { ...at(p.section_id), from: p.started, to: p.ended, booked: hours.length ? [hours[0].start, hours.at(-1).start + SLOT] : null,
+      walked: p.streets_walked, total: p.streets_total, streets: p.streets ? JSON.parse(p.streets) : null, note: p.note };
+  });
+  const missed = [];
+  for (const b of booked) {
+    if (b.kept) continue;
+    const before = missed.at(-1);
+    if (before?.id === b.section_id && before.to === b.start) before.to += SLOT; else missed.push({ id: b.section_id, ...at(b.section_id), from: b.start, to: b.start + SLOT, missed: true });
+  }
+  return { joined: u.created, patrols: patrols.length, seconds: patrols.reduce((sum, p) => sum + p.ended - p.started, 0), streets: patrols.reduce((sum, p) => sum + (p.streets_walked ?? 0), 0),
+    booked: booked.length, kept: booked.filter(b => b.kept).length, list: [...list, ...missed.slice(-LISTED)].sort((a, b) => b.from - a.from), more: patrols.length > LISTED };
+}

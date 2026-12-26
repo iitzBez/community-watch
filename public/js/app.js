@@ -10,7 +10,7 @@ import { Hub } from './hub.js';
 import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
-const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, tab: 'pending', telegram: null, link: null };
+const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, tab: 'pending', telegram: null, link: null };
 const view = $('#view');
 
 // ================================================================ start-up
@@ -321,6 +321,7 @@ const views = {
     const m = S.me;
     return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
       ${m.coordinator && html`<div class="stack"><button class="primary big" data-go="coordinator">Manage members</button><button class="quiet big" data-act="live">Live patrols</button></div>`}
+      <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>Shift reminders</h2>${S.reminders === 'on' ? html`<p>On. This phone reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
@@ -346,7 +347,8 @@ const views = {
       <div class="row">${m.status === 'pending' ? html`${act(m, 'approve', 'Approve', 'primary')}${act(m, 'reject', 'Reject')}` : m.id === S.me.id ? html`<span class="meta">This is you</span>` : html`
         ${m.status === 'active' && html`${act(m, m.coordinator ? 'demote' : 'promote', m.coordinator ? 'Remove as coordinator' : 'Make coordinator')}${act(m, 'suspend', 'Suspend')}`}
         ${m.status === 'suspended' && act(m, 'reinstate', 'Reinstate')}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
-        ${act(m, 'password', 'Reset password')}`}</div>`;
+        ${act(m, 'password', 'Reset password')}`}</div>
+      ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
     return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
@@ -410,6 +412,19 @@ function sectionCard(id) {
     ${st.mine && html`<details><summary>Recent patrols</summary>${log?.length ? html`<ul class="log">${log.map(p => html`<li><b>${p.name}</b> ${day(p.started)}, ${time(p.started)} to ${time(p.ended)}. ${p.walked} of ${p.total} streets walked.${p.note && html`<q>${p.note}</q>`}</li>`)}</ul>` : html`<p>No patrols yet.</p>`}</details>`}</section>`;
 }
 async function loadLog(id) { ui.log[id] = []; ui.log[id] = await api(`/sections/${id}/log`).catch(() => []); draw(); }
+
+/** Totals and a list of a member's patrols. id: a member, or 'me'. */
+function historyOf(id) {
+  const h = ui.history[id];
+  if (!h) return html`<p>Loading</p>`;
+  if (h.failed) return html`<p>The patrols could not be loaded. Check your connection and open this again.</p>`;
+  const year = t => iso(t).slice(0, 4), date = t => day(t) + (year(t) === year(now()) ? '' : ` ${year(t)}`), span = (a, b) => `${time(a)} to ${time(b)}`;
+  const minutes = Math.round(h.seconds / 60), stat = (n, text) => html`<div><b>${n}</b><span>${text}</span></div>`;
+  return html`<div class="stats">${stat(h.patrols, h.patrols === 1 ? 'patrol completed' : 'patrols completed')}${stat(minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`, 'on patrol')}${stat(h.booked ? `${h.kept} of ${h.booked}` : '0', 'booked hours completed')}${stat(h.streets, h.streets === 1 ? 'street walked' : 'streets walked')}</div>
+    <p class="meta">Since joining on ${date(h.joined)}.</p>
+    ${h.list.length > 0 && html`<details class="past" id="h-${id}"><summary>Dates, times and streets</summary><ul class="list">${h.list.map(p => html`<li>${p.section && tag(p.section)}<div><b>${date(p.from)}</b><br>${p.missed ? html`<span class="warn">Booked ${span(p.from, p.to)}, did not check in</span><small>${p.name}</small>` : html`${span(p.from, p.to)}, ${p.name}
+      <small>${p.booked ? `Booked ${span(...p.booked)}. ` : ''}${p.walked} of ${plural(p.total, 'street')} walked${p.streets?.length ? `: ${p.streets.join(', ')}` : ''}.${p.walked > 0 && !p.streets ? ' The street names were not kept yet.' : ''}</small>${p.note && html`<small class="text">Note: ${p.note}</small>`}`}</div></li>`)}</ul>${h.more && html`<p class="meta">Only the latest 200 patrols are listed. The totals cover all of them.</p>`}</details>`}`;
+}
 
 function patrolCard() {
   const d = S.duty.me, streets = streetsOf(d.section), done = streets.filter(s => (S.duty.coverage?.[s.id] ?? 0) >= 60).length;
@@ -491,6 +506,7 @@ addEventListener('popstate', async e => {
 function load(v) {
   if (v === 'shifts') { ui.slots = null; ui.picked.clear(); loadSlots().then(draw).catch(e => toast(e.message, 'bad')); }
   if (v === 'coordinator') loadMembers();
+  if (v === 'profile') loadHistory('me');
   draw(); refreshSize();
 }
 function go(v) {
@@ -502,7 +518,14 @@ function go(v) {
 }
 const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
-const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); draw(); };
+const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); ui.history = {}; draw(); };
+const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history' : `/coordinator/members/${id}/history`).catch(() => null); ui.history[id] = h ?? { failed: true }; draw(); };
+// Fetched when a member's row is opened. Drawing the page again also fires this, so what is already here is not fetched twice.
+view.addEventListener('toggle', e => {
+  const id = /^m-(.+)/.exec(e.target.id)?.[1];
+  if (!id) return;
+  if (!e.target.open) { if (ui.history[id]?.failed) delete ui.history[id]; } else if (!ui.history[id]) loadHistory(id);
+}, true);
 function pickSection(id) {
   if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
   here.scroll = view.scrollTop;

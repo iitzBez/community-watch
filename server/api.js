@@ -3,6 +3,7 @@ import { areas, wardsIn, findWard } from './areas.js';
 import { reportPage, TYPES } from './report-page.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
+import { history } from './history.js';
 import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
@@ -186,6 +187,8 @@ const routes = [
     if (!sent) throw new Fail('The reminder service did not answer. Try again in a minute.', 502);
     return {};
   }, 'user'],
+
+  ['GET', '/api/me/history', ACTIVE, ({ w, u }) => history(w, u)],
 
   ['POST', '/api/me/delete', ANY, async ({ w, u, b, request }) => {
     await confirm(w, u, b.password, 'Your password is wrong.');
@@ -391,6 +394,11 @@ const routes = [
     const all = w.all('SELECT * FROM users WHERE area=? ORDER BY created DESC', u.area).map(m => w.full(m)), home = m => `${m.house}|${m.street}`.toUpperCase(), homes = Object.groupBy(all, home);
     return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, coordinator: !!m.coordinator,
       gpsDistance: m.gps_distance, gpsAccuracy: m.gps_accuracy, gpsAt: m.gps_at, created: m.created, sameAddress: homes[home(m)].filter(o => o.id !== m.id).map(o => `${o.first} ${o.last}`) }));
+  }],
+  ['GET', '/api/coordinator/members/:id/history', COORDINATOR, ({ w, u, p }) => {
+    const m = w.user(p.id);
+    if (!m || m.area !== u.area) throw notFound();
+    return history(w, m);
   }],
   ['GET', '/api/coordinator/log', COORDINATOR, ({ w, u }) => {
     const name = id => { const m = w.user(id); return m && m.area === u.area ? `${m.first} ${m.last}` : null; };
