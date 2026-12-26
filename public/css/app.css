@@ -189,7 +189,6 @@ q { display: block; font-style: italic; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---- radio and calls */
-.pttwrap { text-align: center; padding: 12px 0 0; }
 #ptt { width: 148px; height: 148px; border-radius: 50%; flex-direction: column; background: var(--brand); color: var(--on-brand); font-size: 1.15rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: transform .1s, box-shadow .15s; }
 #ptt svg { width: 40px; height: 40px; }
 #ptt.on { background: var(--lime); color: var(--on-lime); transform: scale(.96); box-shadow: 0 0 0 12px color-mix(in srgb, var(--lime) 40%, transparent); }
@@ -278,3 +277,28 @@ form + .big { margin-top: 10px; }
 #view > .list:has(+ h2) > li:last-child { border-bottom: 0; }
 #report .field { border-top: 1px solid var(--line); padding-top: 10px; }
 .remind + p { margin-top: 12px; }
+
+/* ---- badges: holographic numbers, one main colour per milestone, with a streak of light across the foil */
+.foil { --i: .16em; position: relative; display: inline-grid; place-items: center; flex: none; min-width: 1.95em; height: 1.45em; padding: .1em .36em 0; margin-right: 5px; border-radius: .45em; vertical-align: middle; font: 900 .8rem/1 Overpass, sans-serif; letter-spacing: 0; font-variant-numeric: tabular-nums; color: #17112b; box-shadow: 0 0 0 1px #17112b40;
+  background: linear-gradient(115deg, #fff0 32%, #fffc 44%, #fff0 54%, #fff0 68%, #fff8 76%, #fff0 84%), conic-gradient(from 210deg at 42% 55%, var(--h)); }
+.foil i { font-style: normal; position: relative; }
+.meta .foil, .foil ~ .foil { margin-left: 3px; }
+.n10 { --h: #5df2a4, #c9ff7a, #3fd6a0, #9cf7e6, #22b573, #d6ffb0, #5df2a4; } .n25 { --h: #59c8ff, #a4f6ff, #4b8dff, #b6d0ff, #1fa8e8, #c0fff4, #59c8ff; }
+.n50 { --h: #ff7ac6, #ffc2e4, #ff5a92, #ffd0b8, #f04fb4, #e6b8ff, #ff7ac6; } .n100 { --h: #a880ff, #e0b8ff, #7d6bff, #b8d4ff, #9250f0, #ffb8f2, #a880ff; }
+.n250 { --h: #ffc23d, #fff2a0, #ff9a2e, #ffe0b0, #f5a800, #ffb08a, #ffc23d; } .n500 { --h: #ff4f7b, #ffb638, #f7f04a, #3fe08a, #36c5ff, #8a63ff, #ff52cf, #ff4f7b; }
+.n500::before { content: ''; position: absolute; inset: var(--i); border-radius: .33em; background: #17112b; }
+.n500 i { background: linear-gradient(100deg, #ff86a6, #ffd05e, #f8f583, #6df0a8, #6fd8ff, #c0a6ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.foil:is(.big, .medium) { width: 2em; height: 2em; padding: .12em 0 0; margin: 0; border-radius: .58em; letter-spacing: -.04em; box-shadow: 0 0 0 1px #17112b22, inset 0 0 0 .08em #ffffffb0, 0 .08em .23em #17112b38; }
+.foil.big { font-size: 40px; } .foil.medium { font-size: 21px; } .foil:is(.n100, .n250, .n500):is(.big, .medium) i { font-size: .82em; } .foil:is(.big, .medium)::before { border-radius: .43em; }
+/* Only the large one moves; the small ones stay still to save battery and attention. */
+.foil.big { background-size: 260% 100%, 100% 100%; animation: shine 6s ease-in-out infinite; }
+@keyframes shine { 0%, 15% { background-position: 100% 0, 0 0; } 70%, 100% { background-position: 0 0, 0 0; } }
+.mybadge { display: flex; align-items: center; gap: 14px; margin: 8px 0 12px; } .mybadge h3 { font-size: 1.15rem; font-weight: 800; } .mybadge p { margin: 2px 0 0; color: var(--soft); }
+progress { display: block; width: 100%; height: 10px; margin-bottom: 5px; appearance: none; border: 0; border-radius: 5px; overflow: hidden; background: var(--fill); }
+progress::-webkit-progress-bar { background: var(--fill); } progress::-webkit-progress-value { background: var(--brand); border-radius: 5px; } progress::-moz-progress-bar { background: var(--brand); border-radius: 5px; }
+.allbadges span { font-size: .9rem; color: var(--soft); white-space: nowrap; } .allbadges .locked .foil { filter: grayscale(1); opacity: .45; }
+.newbadge { text-align: center; } .newbadge .foil { font-size: 52px; margin: 6px 0 16px; }
+#leaders { margin-top: 12px; } #leaders > p { margin: 8px 0; }
+.board { margin: 0; padding: 0; list-style: none; } .board li { padding: 7px 8px; gap: 8px; } .board .rank { width: 1.5em; color: var(--soft); font-variant-numeric: tabular-nums; } .board .slot { width: 2.35rem; } .board .slot .foil { margin: 0; }
+.board .count { font-size: 1.08rem; font-weight: 800; font-variant-numeric: tabular-nums; } .board .me { background: color-mix(in srgb, var(--brand) 13%, transparent); border-radius: 8px; } .board small { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .foil.big { animation: none; } }

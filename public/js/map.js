@@ -1,5 +1,6 @@
 // The big map: boundary, sections, patrollers and open incidents.
 import { S, $, html, icon, section, streetsOf, now, ago } from './core.js';
+import { who } from './badges.js';
 
 const L = window.L;
 let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], me, around, colours = {};
@@ -91,7 +92,7 @@ export function drawMap() {
     const at = [p.position.lat, p.position.lon];
     people[p.user] ??= L.marker(at, { icon: L.divIcon({ className: 'walker', iconSize: [18, 18] }), zIndexOffset: 500 }).addTo(map).bindTooltip('', { permanent: true, direction: 'top', offset: [0, -8] });
     const old = now() - p.position.at > 120;
-    people[p.user].setLatLng(at).setTooltipContent(html`${p.name}${old ? `, ${ago(p.position.at)}` : ''}`.toString());
+    people[p.user].setLatLng(at).setTooltipContent(html`${who({ name: p.name, badge: S.duty.people.find(x => x.user === p.user)?.badge })}${old ? `, ${ago(p.position.at)}` : ''}`.toString());
     people[p.user].getElement().classList.toggle('old', old);
   }
   for (const id in people) if (!seen.has(id)) { people[id].remove(); delete people[id]; }

@@ -7,10 +7,11 @@ import { gate, gateBack } from './gate.js';
 import { offerInstall, showInstall } from './install.js';
 import { checkReminders, turnOn, turnOff } from './reminders.js';
 import { Hub } from './hub.js';
+import { BADGES, badgeAt, foil, who } from './badges.js';
 import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
-const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, tab: 'pending', telegram: null, link: null };
+const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, leaders: null, leadersOpen: true, tab: 'pending', telegram: null, link: null };
 const view = $('#view');
 
 // ================================================================ start-up
@@ -52,7 +53,7 @@ export async function enter() {
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
-  ui.ready = true; checkInFirst(true); draw();
+  ui.ready = true; checkInFirst(true); draw(); celebrate();
   checkReminders(true).then(draw);
   zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
@@ -115,9 +116,17 @@ async function loadDuty() {
   if (before && !S.duty.me) {
     if (before.ends - now() < 60) S.bookings = S.bookings.filter(b => b.start + 3600 > before.ends); // the shift is over, also on a phone whose clock is a little behind
     ui.log = {}; checkInFirst(); toast('Your patrol has ended. Your location is no longer shared.');
+    loadMe();
   }
   draw(); drawMap();
 }
+/** After a patrol: the count, and perhaps a new badge. */
+async function loadMe() {
+  const me = await api('/me').catch(() => null);
+  if (me) { S.me = me; store.set('me', me); draw(); celebrate(); }
+  if (S.view === 'community') loadLeaders();
+}
+const loadLeaders = async () => { ui.leaders = await api('/leaderboard').catch(() => ui.leaders?.top ? ui.leaders : { failed: true }); draw(); };
 async function loadBookings() {
   [S.bookings] = await Promise.all([api('/bookings'), loadStats(), S.view === 'shifts' ? loadSlots() : null]);
   draw(); drawMap();
@@ -215,9 +224,9 @@ const streetNames = id => streetsOf(id).map(streetName).sort().join(', ');
 function drawNav() {
   const open = S.incidents.filter(i => !i.closed).length;
   const item = (id, label, extra) => html`<button data-go="${id}" ${(S.view === 'sections' || S.choosing ? 'shifts' : S.view) === id ? html`aria-current="page"` : ''}>${icon(id)}<span>${label}</span>${extra}</button>`;
-  $('#nav').innerHTML = html`${item('map', 'Map')}${item('shifts', 'Shifts')}
+  $('#nav').innerHTML = html`${item('map', 'Map', S.view !== 'map' && radio.speaker && html`<i class="dot live"></i>`)}${item('shifts', 'Shifts')}
     <button data-act="report" class="report">${icon('report')}<span>Report</span></button>
-    ${item('radio', 'Radio', radio.speaker && html`<i class="dot live"></i>`)}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
+    ${item('community', 'Community')}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
 }
 
 let drawn = '', skipped = false; // skipped: something changed while the talk button was held
@@ -227,7 +236,7 @@ function draw() {
   document.body.dataset.view = S.view;
   document.body.classList.toggle('duty', !!S.duty.me);
   const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${views[S.view]()}`);
-  if (radio.wanted && S.duty.me && $('#ptt') && ['radio', 'map'].includes(S.view)) { skipped = true; return patchRadio(); }
+  if (radio.wanted && S.duty.me && $('#ptt')) { skipped = true; return patchRadio(); }
   skipped = false;
   if (out === drawn) return;
   const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
@@ -277,7 +286,7 @@ const views = {
       ${ui.slots ? html`<ul class="slots">${slots.map(s => {
         const own = s.people.find(p => p.me), full = !own && s.people.length >= S.config.maxPerSlot, busyElsewhere = !own && S.bookings.some(b => b.start === s.start);
         return html`<li><button data-act="slot" data-start="${s.start}" aria-pressed="${String(ui.picked.has(s.start))}" ${own || full || busyElsewhere ? 'disabled' : ''} class="${own ? 'own' : ''}">
-          <b>${time(s.start)}</b><span>${s.people.length ? s.people.map(p => p.me ? 'You' : p.name).join(', ') : 'Nobody yet'}</span>
+          <b>${time(s.start)}</b><span>${s.people.length ? s.people.map((p, i) => html`${i > 0 && ', '}${who(p.me ? { ...p, name: 'You' } : p)}`) : 'Nobody yet'}</span>
           <em>${own ? 'Booked' : full ? 'Full' : busyElsewhere ? 'You are in another section' : s.people.length === 1 ? 'Needs a partner' : ''}</em></button></li>`;
       })}</ul>` : html`<p>Loading</p>`}
       ${picked > 0 && html`<div class="sticky"><button class="primary big" data-act="book">Book ${plural(picked, 'hour')}</button></div>`}`;
@@ -293,18 +302,17 @@ const views = {
       <p id="nofind" hidden>No street or section matches. Check the spelling, or try part of the name.</p>`;
   },
 
-  // ------------------------------------------------------------ radio
-  radio() {
-    if (!S.duty.me) return html`<h1>Radio</h1><p>The radio works between people who are on patrol. Check in for a shift to talk and listen.</p>
-      ${currentBooking() ? html`<button class="primary big" data-act="checkin">${icon('locate')} Check in</button>` : html`<button class="primary big" data-go="shifts">Book a shift</button>`}
-      ${S.duty.people.length > 0 && html`<h2>On patrol now</h2><ul class="list">${S.duty.people.map(p => html`<li>${tag(p.section)}<div><b>${p.name}</b><br>Until ${time(p.ends)}</div></li>`)}</ul>`}`;
-    const others = S.duty.people.filter(p => p.user !== S.me.id && (radio.channel === 'all' || p.section === S.duty.me.section));
-    return html`<h1>Radio</h1>
-      ${channelSwitch()}
-      <div class="pttwrap"><button id="ptt" class="${pttClass()}">${icon('mic')}<span>${pttText()}</span></button><p id="radio-status" aria-live="polite">${radioStatus()}</p></div>
-      <h2>${radio.channel === 'all' ? 'On patrol now' : `On patrol in ${section(S.duty.me.section).name}`}</h2>
-      ${others.length ? html`<ul class="list">${others.map(callRow)}</ul>`
-        : html`<p>Nobody else is on patrol ${radio.channel === 'all' ? '' : 'in your section '}right now.</p>`}`;
+  // ------------------------------------------------------------ community
+  community() {
+    const l = ui.leaders;
+    const row = (p, i) => html`<li class="${p.me ? 'me' : ''}"><b class="rank">${i + 1}</b><span class="slot">${foil(p.badge)}</span><div><b>${p.name}${p.me && ' (you)'}</b><small>${p.ward}</small></div><b class="count">${p.patrols}</b></li>`;
+    return html`<h1>Community</h1><details class="person fold" id="leaders" ${ui.leadersOpen && 'open'}><summary><h2>Patrol leaderboard</h2></summary>
+      ${!l ? html`<p>Loading</p>` : l.failed ? html`<p>The leaderboard could not be loaded. Check your connection and open this screen again.</p>` : html`
+        <p>${l.top.length ? 'The 20 members with the most patrols, from every ward.' : 'Nobody is on the board yet. The first patrol takes first place.'}</p>
+        ${l.top.length > 0 && html`<ol class="list board">${l.top.map(row)}</ol>`}
+        ${l.place > l.top.length ? html`<p><b>You are in place ${l.place}</b> with ${plural(l.patrols, 'patrol')}. Place 20 has ${l.top.at(-1).patrols}.</p>` : l.place === 0 && l.top.length > 0 && html`<p>You are not on the board yet. Your next patrol can put you there.</p>`}
+        <p class="meta">${COUNTS}</p>`}
+      ${!S.duty.me && html`<button class="primary big" data-go="shifts">Book a shift</button>`}</details>`;
   },
 
   // ------------------------------------------------------------ incidents
@@ -313,7 +321,7 @@ const views = {
     return html`<h1>Incidents</h1>
       <div class="switch" role="group" aria-label="Show">${[['open', 'Open'], ['all', 'All']].map(([k, v]) => html`<button data-act="filter" data-id="${k}" aria-pressed="${String(ui.filter === k)}">${v}</button>`)}</div>
       ${list.length ? list.map(i => html`<article class="incident ${i.closed ? 'closed' : i.type}"><header><h2>${i.typeName}</h2><time>${ago(i.created)}</time></header>
-        <p class="meta">${[i.section && section(i.section)?.name, `${day(i.created)} ${time(i.created)}`, `by ${i.by}`].filter(Boolean).join(' · ')}</p>
+        <p class="meta">${[i.section && section(i.section)?.name, `${day(i.created)} ${time(i.created)}`].filter(Boolean).join(' · ')} · by ${who({ name: i.by, badge: i.badge })}</p>
         ${(i.inProgress && !i.closed || i.weapons) && html`<p><strong>${[i.inProgress && !i.closed && 'Happening now', i.weapons && 'Weapons seen'].filter(Boolean).join('. ')}</strong></p>`}
         ${i.text && html`<p class="text">${i.text}</p>`}
         ${[['Street', i.street], ['People', i.people], ['Vehicle', i.vehicle], ['Heading', i.direction], ['Outcome', i.closed && i.outcome]].filter(x => x[1]).map(([k, v]) => html`<p><b>${k}:</b> ${v}</p>`)}
@@ -329,6 +337,7 @@ const views = {
     const m = S.me;
     return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
       ${m.coordinator && html`<div class="stack"><button class="primary big" data-go="coordinator">Manage members</button><button class="quiet big" data-act="live">Live patrols</button></div>`}
+      <h2>Your badge</h2>${myBadge()}
       <h2>Light or dark</h2><div class="switch" role="group" aria-label="Light or dark">${[['light', 'Light'], ['dark', 'Dark'], ['phone', 'Automatic']].map(([k, v]) => html`<button data-act="look" data-id="${k}" aria-pressed="${String(window.look.value === k)}">${v}</button>`)}</div>
       <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
@@ -346,10 +355,10 @@ const views = {
     if (!ui.members) return html`<h1>Members</h1><p>Loading</p>`;
     const waiting = ui.members.filter(m => m.status === 'pending'), rest = ui.members.filter(m => m.status !== 'pending').sort((a, b) => `${a.first} ${a.last}`.localeCompare(`${b.first} ${b.last}`));
     const act = (m, a, label, cls = 'quiet') => html`<button class="${cls} small" data-act="member" data-id="${m.id}" data-do="${a}">${label}</button>`;
-    const card = m => html`<article class="member"><h3>${m.first} ${m.last}</h3>${about(m)}</article>`;
+    const card = m => html`<article class="member"><h3>${foil(m.badge)}${m.first} ${m.last}</h3>${about(m)}</article>`;
     // One line per member; tapping it opens the rest.
     const row = m => html`<details class="person" id="m-${m.id}" data-find="${`${m.first} ${m.last} ${m.house} ${m.street}${m.coordinator ? ' coordinator' : ''}`.toLowerCase()}" data-phone="${m.phone.replace(/^\+27/, '0')}">
-      <summary><b>${m.first} ${m.last}</b>${m.coordinator && html`<em>Coordinator</em>`}<span>${m.house} ${m.street}</span></summary>${about(m)}</details>`;
+      <summary>${foil(m.badge)}<b>${m.first} ${m.last}</b>${m.coordinator && html`<em>Coordinator</em>`}<span>${m.house} ${m.street}</span></summary>${about(m)}</details>`;
     const about = m => html`<p>${m.house} ${m.street}<br><a href="tel:${m.phone}">${m.phone}</a></p>
       <p class="meta">${m.gpsAt ? m.streetListed ? `GPS check: ${Math.round(m.gpsDistance)} m from ${m.street}, ${day(m.gpsAt)} ${time(m.gpsAt)}` : 'GPS check: inside the area' : 'GPS check not done yet'}</p>
       ${!m.streetListed && html`<p class="warn">This street is not on the map. Check the address yourself.</p>`}${m.sameAddress.length > 0 && html`<p class="warn">Same address as ${m.sameAddress.join(', ')}.</p>`}
@@ -405,7 +414,7 @@ function liveCard() {
   const out = [...S.duty.people].sort((a, b) => section(a.section).number - section(b.section).number || a.name.localeCompare(b.name));
   const row = p => {
     const at = S.duty.positions.find(x => x.user === p.user), old = at && now() - at.position.at > 60;
-    return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${p.name}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, until ${time(p.ends)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
+    return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${who(p)}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, until ${time(p.ends)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
       <em class="${!at ? 'none' : old ? 'old' : 'live'}">${!at ? 'No location yet' : old ? ago(at.position.at) : 'Live'}</em></button></li>`;
   };
   return html`<section class="card live"><header><h1><small>${S.area.name}</small>Live patrols</h1><button class="iconbtn" data-act="unlive" aria-label="Close">${icon('close')}</button></header>
@@ -420,9 +429,29 @@ function sectionCard(id) {
     <p>${plural(streetsOf(id).length, 'street')}, ${(s.length / 1000).toFixed(1)} km to walk. ${plural(st.members ?? 0, 'member')}, ${st.onDuty ? `${st.onDuty} on patrol now` : 'nobody on patrol now'}. ${st.bookedHours ?? 0} of the next 24 hours booked.</p>
     <div class="row">${!S.duty.me && currentBooking()?.section === id ? html`<button class="primary" data-act="checkin">${icon('locate')} Check in</button>` : html`<button class="primary" data-act="bookhere" data-id="${id}">Book a shift</button>`}${!st.mine && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
     <details><summary>Streets and when they were last walked</summary><ul class="streets">${streetsOf(id).map(x => html`<li><span>${streetName(x)}</span><span>${S.walked[x.id] ? ago(S.walked[x.id]) : 'Not yet'}</span></li>`)}</ul></details>
-    ${st.mine && html`<details><summary>Recent patrols</summary>${log?.length ? html`<ul class="log">${log.map(p => html`<li><b>${p.name}</b> ${day(p.started)}, ${time(p.started)} to ${time(p.ended)}. ${p.walked} of ${p.total} streets walked.${p.note && html`<q>${p.note}</q>`}</li>`)}</ul>` : html`<p>No patrols yet.</p>`}</details>`}</section>`;
+    ${st.mine && html`<details><summary>Recent patrols</summary>${log?.length ? html`<ul class="log">${log.map(p => html`<li><b>${who(p)}</b> ${day(p.started)}, ${time(p.started)} to ${time(p.ended)}. ${p.walked} of ${p.total} streets walked.${p.note && html`<q>${p.note}</q>`}</li>`)}</ul>` : html`<p>No patrols yet.</p>`}</details>`}</section>`;
 }
 async function loadLog(id) { ui.log[id] = []; ui.log[id] = await api(`/sections/${id}/log`).catch(() => []); draw(); }
+
+const COUNTS = 'A patrol counts once it has ended and at least half of the streets in the section were walked.';
+/** On the profile: the badge someone has, the way to the next one, and all of them. */
+function myBadge() {
+  const { patrols: n = 0, badge = 0 } = S.me, b = badgeAt(badge), next = BADGES.find(x => x.at > n);
+  return html`${b ? html`<div class="mybadge">${foil(b.at, 'big')}<div><h3>${b.name}</h3><p>${b.line}</p></div></div>` : html`<p>None yet. Walk ${plural(BADGES[0].at, 'patrol')} to earn the first one.</p>`}
+    ${next ? html`<p class="next"><progress max="${next.at}" value="${n}" aria-label="Patrols to the next badge"></progress><b>${n} of ${next.at}</b> patrols to ${next.name}</p>` : html`<p><b>${n} patrols.</b> There is no higher badge. You have them all.</p>`}
+    <details id="badges"><summary>All badges</summary><ul class="list allbadges">${BADGES.map(x => html`<li class="${x.at > n ? 'locked' : ''}">${foil(x.at, 'medium')}<div><b>${x.name}</b><small>${x.line}</small></div><span>${x.at > n ? plural(x.at - n, 'patrol') + ' to go' : 'Earned'}</span></li>`)}</ul></details>
+    <p class="meta">${COUNTS} Other members see your badge next to your name.</p>`;
+}
+/** Shows a badge that is new since the last time on this phone. A phone that is used for the first time only remembers it. */
+function celebrate() {
+  const had = store.get('badge'), at = S.me.badge ?? 0, b = badgeAt(at), d = $('#dialog');
+  if (had?.user === S.me.id && at > had.at) {
+    if (d.open || pocketOpen() || here?.report || radio.call) return; // later, when nothing is in the way
+    d.innerHTML = html`<form method="dialog" class="newbadge">${foil(at, 'big')}<h2>New badge: ${b.name}</h2><p>${b.line}</p><p>You have walked ${plural(S.me.patrols, 'patrol')}. From now on this badge is next to your name.</p><button class="primary big">Thank you</button></form>`;
+    d.onclose = null; d.showModal();
+  }
+  store.set('badge', { user: S.me.id, at });
+}
 
 /** Totals and a list of a member's patrols. id: a member, or 'me'. */
 function historyOf(id) {
@@ -440,14 +469,14 @@ function historyOf(id) {
 function patrolCard() {
   const d = S.duty.me, streets = streetsOf(d.section), done = streets.filter(s => (S.duty.coverage?.[s.id] ?? 0) >= 60).length;
   const partners = S.duty.people.filter(p => p.section === d.section && p.user !== S.me.id);
-  return html`<section class="card onduty"><h1>On patrol until ${time(d.ends)}</h1><p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? `With ${partners.map(p => p.name).join(', ')}.` : 'You are alone in this section.'}</p>
+  return html`<section class="card onduty"><h1>On patrol until ${time(d.ends)}</h1><p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? html`With ${partners.map((p, i) => html`${i > 0 && ', '}${who(p)}`)}.` : 'You are alone in this section.'}</p>
     <div class="radio"><button id="ptt" class="${pttClass()}">${icon('mic')}<div><span>${pttText()}</span><small id="radio-status" aria-live="polite">${radioStatus()}</small></div></button>${channelSwitch()}</div>
     <div class="trio"><button class="outline" data-act="calllist">${icon('phone')}Call</button><button class="outline" data-act="pocket">${icon('lock')}Pocket mode</button><button class="outline" data-act="end">${icon('close')}End patrol</button></div>
     <p class="small">Use pocket mode, not the lock button.</p>
     <details><summary>Streets</summary><ul class="streets">${streets.map(s => { const c = S.duty.coverage?.[s.id] ?? 0; return html`<li><span>${streetName(s)}</span><meter min="0" max="100" value="${c}" aria-label="${streetName(s)}"></meter><span>${c >= 60 ? 'Walked' : `${c}%`}</span></li>`; })}</ul></details></section>`;
 }
 const channelSwitch = () => html`<div class="switch" role="group" aria-label="Channel">${[['section', 'My section'], ['all', 'All patrols']].map(([k, v]) => html`<button data-act="channel" data-id="${k}" aria-pressed="${String(radio.channel === k)}">${v}</button>`)}</div>`;
-const callRow = p => html`<li>${tag(p.section)}<div><b>${p.name}</b><br>Until ${time(p.ends)}</div><button class="primary small" data-act="dial" data-id="${p.user}" aria-label="Call ${p.name}">${icon('phone')} Call</button></li>`;
+const callRow = p => html`<li>${tag(p.section)}<div><b>${who(p)}</b><br>Until ${time(p.ends)}</div><button class="primary small" data-act="dial" data-id="${p.user}" aria-label="Call ${p.name}">${icon('phone')} Call</button></li>`;
 /** Everyone on patrol, own section first, over the map. Kept up to date while it is open. */
 function drawCallList() {
   if (!ui.calling) return;
@@ -505,8 +534,8 @@ addEventListener('popstate', async e => {
   if (p.report) { p.report = false; history.replaceState(p, ''); } // going forward to a report that is already closed
   here = p;
   if (wasReport && key(p) === key(place())) return draw();
-  S.view = p.view; S.section = p.section; S.choosing = p.choosing; S.live = !!p.live && S.me.coordinator; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
-  load(p.view);
+  S.view = views[p.view] ? p.view : 'map'; S.section = p.section; S.choosing = p.choosing; S.live = !!p.live && S.me.coordinator; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
+  load(S.view);
   drawMap();
   if (p.view === 'map') { refreshSize(); if (p.section) zoomTo(p.section); else if (S.live) zoomLive(); }
   view.scrollTop = p.scroll ?? 0;
@@ -516,6 +545,7 @@ addEventListener('popstate', async e => {
 function load(v) {
   if (v === 'shifts') { ui.slots = null; ui.picked.clear(); loadSlots().then(draw).catch(e => toast(e.message, 'bad')); }
   if (v === 'coordinator') loadMembers();
+  if (v === 'community') loadLeaders();
   if (v === 'profile') loadHistory('me');
   draw(); refreshSize();
 }
@@ -524,7 +554,7 @@ function go(v) {
   if (S.choosing) { S.choosing = false; S.section = null; drawMap(); }
   S.live = false; S.view = v; view.scrollTop = 0;
   if (v === 'shifts') ui.section = S.section ?? ui.section;
-  load(v); visited();
+  load(v); visited(); celebrate();
 }
 const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
@@ -532,6 +562,7 @@ const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram
 const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history' : `/coordinator/members/${id}/history`).catch(() => null); ui.history[id] = h ?? { failed: true }; draw(); };
 // Fetched when a member's row is opened. Drawing the page again also fires this, so what is already here is not fetched twice.
 view.addEventListener('toggle', e => {
+  if (e.target.id === 'leaders') ui.leadersOpen = e.target.open;
   const id = /^m-(.+)/.exec(e.target.id)?.[1];
   if (!id) return;
   if (!e.target.open) { if (ui.history[id]?.failed) delete ui.history[id]; } else if (!ui.history[id]) loadHistory(id);

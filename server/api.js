@@ -4,6 +4,7 @@ import { reportPage, TYPES } from './report-page.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
 import { history } from './history.js';
+import { badge, leaderboard } from './badges.js';
 import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
@@ -50,9 +51,9 @@ const setupOpen = (w, ward) => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users
 const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
-const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id),
+const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), patrols: u.walks, badge: badge(u.walks),
   telegram: u.status === 'active' && !u.temp ? telegram.group(w, u.area)?.title ?? null : null }); // where reports go
-const dutyDto = d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
+const dutyDto = (w, d) => ({ user: d.patrol.user_id, name: d.name, badge: w.badge(d.patrol.user_id), section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
 function goodFix(w, f) {
   if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
   if (f.accuracy > setting(w, 'MAX_GPS_ACCURACY_METRES')) throw new Fail(`Your GPS is only accurate to ${Math.round(f.accuracy)} m. Go outside, wait a few seconds and try again.`);
@@ -231,19 +232,20 @@ const routes = [
     const date = url.searchParams.get('date') ?? '', from = /^\d{4}-\d\d-\d\d$/.test(date) ? Date.parse(`${date}T00:00:00+02:00`) / 1000 : NaN;
     known(u, p.id);
     if (!Number.isFinite(from)) throw new Fail('Choose a day.');
-    const rows = w.all(`SELECT b.id, b.start, b.user_id, EXISTS(SELECT 1 FROM patrols p WHERE p.user_id=b.user_id AND p.section_id=b.section_id
+    const rows = w.all(`SELECT b.id, b.start, b.user_id, u.walks, EXISTS(SELECT 1 FROM patrols p WHERE p.user_id=b.user_id AND p.section_id=b.section_id
         AND p.started<b.start+3600 AND COALESCE(p.ended,p.ends)>b.start) checked_in
       FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.section_id=? AND b.start>=? AND b.start<? AND u.status='active' ORDER BY b.id`, p.id, from, from + DAY);
     return Array.from({ length: 24 }, (_, h) => from + h * SLOT).map(start => ({
-      start, people: rows.filter(r => r.start === start).map(r => ({ booking: r.id, name: w.name(r.user_id), me: r.user_id === u.id, checkedIn: !!r.checked_in }))
+      start, people: rows.filter(r => r.start === start).map(r => ({ booking: r.id, name: w.name(r.user_id), badge: badge(r.walks), me: r.user_id === u.id, checkedIn: !!r.checked_in }))
     }));
   }],
   ['GET', '/api/sections/:id/log', ACTIVE, ({ w, u, p }) => {
     if (!mySections(w, u.id).includes(p.id)) throw new Fail('Join this section to see its patrols.', 403);
     return w.all(`SELECT p.id, p.user_id, p.started, p.ended, p.note, p.streets_walked walked, p.streets_total total
       FROM patrols p JOIN users u ON u.id=p.user_id WHERE p.section_id=? AND p.ended IS NOT NULL ORDER BY p.started DESC LIMIT 15`, p.id)
-      .map(({ user_id, ...r }) => ({ ...r, name: w.name(user_id) }));
+      .map(({ user_id, ...r }) => ({ ...r, name: w.name(user_id), badge: w.badge(user_id) }));
   }],
+  ['GET', '/api/leaderboard', ACTIVE, ({ w, u }) => leaderboard(w, u)],
 
   // ---------------------------------------------------------------- bookings
   ['GET', '/api/bookings', ACTIVE, ({ w, u }) => w.all('SELECT id, section_id section, start FROM bookings WHERE user_id=? AND start>? ORDER BY start', u.id, now() - SLOT)],
@@ -279,7 +281,7 @@ const routes = [
   ['GET', '/api/duty', ACTIVE, ({ w, u }) => {
     const mine = w.onDuty(u.id), duty = w.patrolling(u.area), sections = new Set(mySections(w, u.id));
     return {
-      me: mine && dutyDto(mine), coverage: mine && w.coverage(mine), people: duty.map(dutyDto),
+      me: mine && dutyDto(w, mine), coverage: mine && w.coverage(mine), people: duty.map(d => dutyDto(w, d)),
       // Live positions only for sections this member belongs to. Coordinators see their whole ward.
       positions: duty.filter(d => d.position && (u.coordinator || sections.has(d.patrol.section_id)))
         .map(d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, position: d.position, walked: w.walked(d) }))
@@ -305,7 +307,7 @@ const routes = [
       const mine = i.user_id === u.id;
       return { token: i.token, section: i.section_id, type: i.type, typeName: TYPES[i.type], text: i.text, people: i.people, vehicle: i.vehicle, direction: i.direction, street: i.street, inProgress: !!i.in_progress, weapons: !!i.weapons,
         lat: i.lat, lon: i.lon, accuracy: i.accuracy, created: i.created, closed: i.closed, outcome: i.outcome,
-        by: w.name(i.user_id), phone: u.coordinator ? w.people.get(i.user_id).phone : null, mine, canClose: !i.closed && (!!u.coordinator || mine), photos: (photos[i.token] ?? []).map(p => p.id) };
+        by: w.name(i.user_id), badge: w.badge(i.user_id), phone: u.coordinator ? w.people.get(i.user_id).phone : null, mine, canClose: !i.closed && (!!u.coordinator || mine), photos: (photos[i.token] ?? []).map(p => p.id) };
     });
   }],
   // The phone chooses the token, so photos can upload before the report and a resend is harmless.
@@ -395,7 +397,7 @@ const routes = [
   // ---------------------------------------------------------------- coordinators
   ['GET', '/api/coordinator/members', COORDINATOR, ({ w, u }) => {
     const all = w.all('SELECT * FROM users WHERE area=? ORDER BY created DESC', u.area).map(m => w.full(m)), home = m => `${m.house}|${m.street}`.toUpperCase(), homes = Object.groupBy(all, home);
-    return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, coordinator: !!m.coordinator,
+    return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, coordinator: !!m.coordinator, badge: badge(m.walks),
       gpsDistance: m.gps_distance, gpsAccuracy: m.gps_accuracy, gpsAt: m.gps_at, created: m.created, sameAddress: homes[home(m)].filter(o => o.id !== m.id).map(o => `${o.first} ${o.last}`) }));
   }],
   ['GET', '/api/coordinator/members/:id/history', COORDINATOR, ({ w, u, p }) => {
