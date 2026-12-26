@@ -62,7 +62,12 @@ function leave() {
 
 async function connect() {
   hub = new Hub();
-  initRadio(hub, () => { if (S.view === 'radio') draw(); else drawNav(); });
+  initRadio(hub, () => {
+    if (radio.call && ui.calling) $('#dialog').close(''); // the list must not cover a call that comes in
+    if (!$('#ptt')) return drawNav();
+    drawNav(); patchRadio();
+    if (!radio.wanted && skipped) draw();
+  });
   hub.on('duty', loadDuty);
   hub.on('bookings', loadBookings);
   hub.on('me', async () => { S.me = await api('/me'); store.set('me', S.me); if (!S.me.coordinator) S.live = false; await enter(); if (joined) await loadDuty(); }); // which positions someone may see can have changed
@@ -207,14 +212,16 @@ function drawNav() {
     ${item('radio', 'Radio', radio.speaker && html`<i class="dot live"></i>`)}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
 }
 
-let drawn = '';
+let drawn = '', skipped = false; // skipped: something changed while the talk button was held
 function draw() {
   if (!joined) return;
-  drawNav();
+  drawNav(); drawCallList();
   document.body.dataset.view = S.view;
   document.body.classList.toggle('duty', !!S.duty.me);
   const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${views[S.view]()}`);
-  if (out === drawn || radio.wanted && $('#ptt') && S.view === 'radio' && patchRadio()) return;
+  if (radio.wanted && S.duty.me && $('#ptt') && ['radio', 'map'].includes(S.view)) { skipped = true; return patchRadio(); }
+  skipped = false;
+  if (out === drawn) return;
   const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
   const typed = $('#find')?.value;
   view.innerHTML = drawn = out;
@@ -225,7 +232,7 @@ function draw() {
 }
 // While a finger holds the talk button it must not be replaced, or the phone loses the touch.
 function patchRadio() {
-  const b = $('#ptt'); b.className = pttClass(); $('span', b).textContent = pttText(); $('#radio-status').textContent = radioStatus(); drawn = ''; return true;
+  const b = $('#ptt'); b.className = pttClass(); $('span', b).textContent = pttText(); $('#radio-status').textContent = radioStatus(); drawn = '';
 }
 
 const views = {
@@ -285,10 +292,10 @@ const views = {
       ${S.duty.people.length > 0 && html`<h2>On patrol now</h2><ul class="list">${S.duty.people.map(p => html`<li>${tag(p.section)}<div><b>${p.name}</b><br>Until ${time(p.ends)}</div></li>`)}</ul>`}`;
     const others = S.duty.people.filter(p => p.user !== S.me.id && (radio.channel === 'all' || p.section === S.duty.me.section));
     return html`<h1>Radio</h1>
-      <div class="switch" role="group" aria-label="Channel">${[['section', 'My section'], ['all', 'All patrols']].map(([k, v]) => html`<button data-act="channel" data-id="${k}" aria-pressed="${String(radio.channel === k)}">${v}</button>`)}</div>
+      ${channelSwitch()}
       <div class="pttwrap"><button id="ptt" class="${pttClass()}">${icon('mic')}<span>${pttText()}</span></button><p id="radio-status" aria-live="polite">${radioStatus()}</p></div>
       <h2>${radio.channel === 'all' ? 'On patrol now' : `On patrol in ${section(S.duty.me.section).name}`}</h2>
-      ${others.length ? html`<ul class="list">${others.map(p => html`<li>${tag(p.section)}<div><b>${p.name}</b><br>Until ${time(p.ends)}</div><button class="primary small" data-act="dial" data-id="${p.user}">${icon('phone')} Call</button></li>`)}</ul>`
+      ${others.length ? html`<ul class="list">${others.map(callRow)}</ul>`
         : html`<p>Nobody else is on patrol ${radio.channel === 'all' ? '' : 'in your section '}right now.</p>`}`;
   },
 
@@ -408,10 +415,21 @@ function patrolCard() {
   const d = S.duty.me, streets = streetsOf(d.section), done = streets.filter(s => (S.duty.coverage?.[s.id] ?? 0) >= 60).length;
   const partners = S.duty.people.filter(p => p.section === d.section && p.user !== S.me.id);
   return html`<section class="card onduty"><h1>On patrol until ${time(d.ends)}</h1><p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? `With ${partners.map(p => p.name).join(', ')}.` : 'You are alone in this section.'}</p>
+    <button id="ptt" class="${pttClass()}">${icon('mic')}<div><span>${pttText()}</span><small id="radio-status" aria-live="polite">${radioStatus()}</small></div></button>
+    ${channelSwitch()}
+    <div class="trio"><button class="outline" data-act="calllist">${icon('phone')}Call</button><button class="outline" data-act="pocket">${icon('lock')}Pocket mode</button><button class="outline" data-act="end">${icon('close')}End patrol</button></div>
     <details><summary>Streets</summary><ul class="streets">${streets.map(s => { const c = S.duty.coverage?.[s.id] ?? 0; return html`<li><span>${streetName(s)}</span><meter min="0" max="100" value="${c}" aria-label="${streetName(s)}"></meter><span>${c >= 60 ? 'Walked' : `${c}%`}</span></li>`; })}</ul></details>
-    <p class="small">Do not lock your phone: that stops your location. Use pocket mode to put it away.</p>
-    <button class="dark big" data-act="pocket">${icon('lock')} Pocket mode</button>
-    <div class="row"><button class="outline" data-go="radio">${icon('radio')} Radio</button><button class="outline" data-act="end">End patrol</button></div></section>`;
+    <p class="small">Do not lock your phone. Use pocket mode instead.</p></section>`;
+}
+const channelSwitch = () => html`<div class="switch" role="group" aria-label="Channel">${[['section', 'My section'], ['all', 'All patrols']].map(([k, v]) => html`<button data-act="channel" data-id="${k}" aria-pressed="${String(radio.channel === k)}">${v}</button>`)}</div>`;
+const callRow = p => html`<li>${tag(p.section)}<div><b>${p.name}</b><br>Until ${time(p.ends)}</div><button class="primary small" data-act="dial" data-id="${p.user}" aria-label="Call ${p.name}">${icon('phone')} Call</button></li>`;
+/** Everyone on patrol, own section first, over the map. Kept up to date while it is open. */
+function drawCallList() {
+  if (!ui.calling) return;
+  if (!S.duty.me) return $('#dialog').close('');
+  const mine = S.duty.me?.section, others = S.duty.people.filter(p => p.user !== S.me.id).sort((a, b) => (b.section === mine) - (a.section === mine));
+  const out = String(html`<h2>Call someone on patrol</h2>${others.length ? html`<ul class="list">${others.map(callRow)}</ul>` : html`<p>Nobody else is on patrol right now.</p>`}<div class="row end"><button class="quiet" data-act="closelist">Close</button></div>`);
+  if (out !== ui.calling) $('#dialog').innerHTML = ui.calling = out;
 }
 const pttClass = () => radio.talking ? 'on' : radio.wanted ? 'wait' : radio.speaker && radio.speaker.channel === radio.channel ? 'heard' : '';
 const pttText = () => radio.talking ? 'Talk now' : radio.wanted ? 'Wait' : 'Hold to talk';
@@ -536,7 +554,9 @@ const actions = {
     if (r) { await api('/duty/end', { text: r.note }); await loadDuty(); }
   },
   channel: b => { stopTalking(); radio.channel = b.dataset.id; draw(); },
-  dial: b => dial(b.dataset.id),
+  dial: b => { const user = b.dataset.id; if (ui.calling) $('#dialog').close(''); return dial(user); },
+  calllist: () => { const d = $('#dialog'); ui.calling = ' '; drawCallList(); d.onclose = () => { ui.calling = null; }; d.showModal(); },
+  closelist: () => $('#dialog').close(''),
   filter: b => { ui.filter = b.dataset.id; draw(); },
   show: b => { const i = S.incidents.find(i => i.token === b.dataset.id); S.section = null; go('map'); drawMap(); flyTo(i.lat, i.lon); },
   close: async b => {

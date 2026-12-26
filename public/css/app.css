@@ -198,7 +198,19 @@ q { display: block; font-style: italic; }
 #radio-status { margin: 24px 0 0; font-weight: 650; min-height: 1.5em; }
 #call { position: fixed; inset: 0; z-index: 2500; display: grid; place-items: center; background: #15121ff2; color: #fff; text-align: center; }
 #call h2 { font-size: 2rem; margin: 0; } #call p { font-size: 1.15rem; font-variant-numeric: tabular-nums; } #call #call-code { font-size: 1rem; line-height: 1.5; margin-top: 24px; padding: 0 24px; } #call small { color: #cfc8de; } #call #call-check { font-size: .9rem; color: #cfc8de; padding: 0 24px; } #call-check:empty { display: none; } #call-code b { color: var(--lime); font-size: 1.25rem; }
-#call .row { justify-content: center; margin-top: 40px; } #call .primary { background: var(--lime); color: var(--on-lime); }
+#call .row { justify-content: center; margin-top: 40px; }
+#call.bar { inset: auto 12px calc(var(--nav) + env(safe-area-inset-bottom) + 12px); display: block; padding: 14px 16px; border-radius: 18px; background: #15121f; box-shadow: 0 0 0 1px #ffffff2e, var(--shadow); text-align: left; }
+#call.bar > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 0 12px; } #call.bar h2 { font-size: 1.25rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#call.bar p { margin: 0; } #call.bar :is(#call-code, #call-check, .row) { grid-column: 1 / -1; padding: 0; } #call.bar #call-code { margin-top: 4px; font-size: .9rem; } #call.bar #call-code b { font-size: 1.05rem; } #call.bar small { display: block; }
+#call.bar .row { margin-top: 10px; } #call.bar .row button { flex: 1; }
+body:has(#call.bar:not([hidden])) #report { bottom: calc(var(--nav) + 190px); } body:not([data-view=map]):has(#call.bar:not([hidden])) #view { bottom: calc(var(--nav) + env(safe-area-inset-bottom) + 190px); }
+.onduty #ptt { width: 100%; height: 64px; border-radius: 16px; flex-direction: row; background: var(--on-lime); color: var(--lime); font-size: 1.15rem; } .onduty #ptt svg { width: 28px; height: 28px; }
+.onduty #ptt.on { background: var(--red); color: #fff; transform: none; box-shadow: 0 0 0 5px color-mix(in srgb, var(--red) 35%, transparent); } .onduty #ptt.heard { box-shadow: 0 0 0 5px #0003; }
+.onduty { padding: 14px 16px; } .onduty h1 { font-size: 1.35rem; margin-bottom: 2px; } .onduty h1 + p { margin: 0 0 10px; } .onduty details { margin: 2px 0 0; } .onduty .small { margin: 0; font-size: .82rem; }
+.onduty #ptt div { text-align: left; min-width: 0; } .onduty #ptt span { display: block; line-height: 1.2; } .onduty #radio-status { display: block; margin: 0; padding: 0; min-height: 0; color: inherit; font-weight: 500; font-size: .88rem; line-height: 1.2; }
+@media (max-width: 899px) { body[data-view=map]:has(#call.bar:not([hidden])) .onduty { display: none; } }
+.onduty .switch { margin: 10px 0; padding: 3px; background: #0000001f; } .onduty .switch [aria-pressed=true] { background: var(--on-lime); color: var(--lime); }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .trio button { flex-direction: column; gap: 4px; padding: 8px 4px 6px; font-size: .92rem; } #call .primary { background: var(--lime); color: var(--on-lime); }
 
 /* ---- pocket mode: black, because black costs the least battery */
 #pocket { position: fixed; inset: 0; z-index: 2400; display: grid; place-items: center; background: #000; color: #8f8f8f; text-align: center; padding: 60px 32px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -237,7 +249,7 @@ dialog::backdrop { background: #0f0c18a0; } dialog h2 { margin-top: 0; font-size
   #view, body[data-view=map] #view { inset: 0 auto var(--nav) 0; width: 420px; max-height: none; background: var(--bg); padding: 24px; overflow: auto; display: block; border-right: 1px solid var(--line); }
   #nav { right: auto; width: 420px; border-right: 1px solid var(--line); }
   .account, .livebtn { position: static; margin-bottom: 16px; box-shadow: none; } .livebtn { margin-left: 10px; background: var(--fill); }
-  .card { box-shadow: none; }
+  .card { box-shadow: none; } #call.bar { right: auto; left: 12px; width: 396px; }
   #logo { left: 436px; }
   .days { margin: 0 -24px 12px; padding-inline: 24px; }
 }

@@ -137,11 +137,11 @@ function showCheck({ gaps, hold, heard, arriving }) {
 let clock, checking = false;
 function drawCall() {
   const el = $('#call'), c = radio.call;
-  el.hidden = !c; clearInterval(clock);
+  el.hidden = !c; el.className = c && c.state !== 'incoming' ? 'bar' : ''; clearInterval(clock); // a bar leaves the map in view
   if (!c) return;
   const label = () => c.state === 'incoming' ? 'is calling you' : c.state === 'ringing' ? 'Ringing' : `${Math.floor((now() - c.since) / 60)}:${String(Math.floor(now() - c.since) % 60).padStart(2, '0')}`;
   el.innerHTML = html`<div role="dialog" aria-label="Call"><h2>${c.name}</h2><p id="call-time" data-call="check">${label()}</p><p id="call-check"></p>
-    ${c.state === 'connected' && html`<p id="call-code">${c.keys ? html`End-to-end encrypted. Code <b>${c.keys.code}</b><br><small>If the other phone shows the same code, nobody can listen in.</small>` : 'Securing the call'}</p>`}<div class="row">
+    ${c.state === 'connected' && html`<p id="call-code">${c.keys ? html`Encrypted. Code <b>${c.keys.code}</b> <small>Same code on both phones: nobody can listen in.</small>` : 'Securing the call'}</p>`}<div class="row">
     ${c.state === 'incoming' ? html`<button data-call="hangup" class="danger">Decline</button><button data-call="answer" class="primary">${icon('phone')} Answer</button>`
       : html`${c.state === 'connected' && html`<button data-call="mute" class="quiet" aria-pressed="${String(!!c.muted)}">${c.muted ? 'Unmute' : 'Mute'}</button>`}<button data-call="hangup" class="danger">Hang up</button>`}</div></div>`;
   if (c.state === 'connected') clock = setInterval(() => { $('#call-time').textContent = label(); if (checking) toSpeaker({ stream: 'check' }); }, 1000);
