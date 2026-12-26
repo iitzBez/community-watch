@@ -157,7 +157,9 @@ const routes = [
     if (distance > within) throw new Fail(`You are about ${metres(distance)} from ${u.street}. Try again when you are at home.`);
     // An address that is not on the map always needs a person to look at it.
     const status = w.env.REQUIRE_APPROVAL !== 'false' || !listed ? 'pending' : 'active';
-    return meDto(w, w.full(w.one('UPDATE users SET area=?, street_listed=?, status=?, gps_distance=?, gps_accuracy=?, gps_at=? WHERE id=? RETURNING *', ward.file.id, listed ? 1 : 0, status, distance, f.accuracy, now(), u.id)));
+    const changed = w.full(w.one('UPDATE users SET area=?, street_listed=?, status=?, gps_distance=?, gps_accuracy=?, gps_at=? WHERE id=? RETURNING *', ward.file.id, listed ? 1 : 0, status, distance, f.accuracy, now(), u.id));
+    if (status === 'pending') push.askApproval(w, changed);
+    return meDto(w, changed);
   }, 'user'],
 
   ['POST', '/api/me/coordinator', ANY, async ({ w, u, b }) => {
@@ -183,7 +185,8 @@ const routes = [
     if (b.off) { w.all('DELETE FROM push WHERE user_id=? AND endpoint=?', u.id, text(b.endpoint)); return {}; }
     const { known } = await push.subscribe(w, u, b, url.origin);
     if (known && !b.test) return {};
-    const { sent } = await push.notify(w, u.id, { title: 'Shift reminders are on', body: 'This phone reminds you 30 minutes before a shift, and when it starts.', tag: 'shift' }, 300, new URL(b.endpoint).href);
+    const { sent } = await push.notify(w, u.id, u.coordinator ? { title: 'Notifications are on', body: 'This phone tells you when a new member waits for approval, and reminds you of your shifts.', tag: 'shift' }
+      : { title: 'Shift reminders are on', body: 'This phone reminds you 30 minutes before a shift, and when it starts.', tag: 'shift' }, 300, new URL(b.endpoint).href);
     if (!sent) throw new Fail('The reminder service did not answer. Try again in a minute.', 502);
     return {};
   }, 'user'],

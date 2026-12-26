@@ -1,5 +1,5 @@
 // Keeps the app usable without signal, so a report can still be sent. Always prefers the newest version.
-const CACHE = 'watch-30';
+const CACHE = 'watch-31';
 const SHELL = ['/', '/css/app.css', '/fonts/overpass.woff2', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/icons/icon-192.png',
   '/js/app.js', '/js/core.js', '/js/gate.js', '/js/install.js', '/js/geo.js', '/js/hub.js', '/js/map.js', '/js/pocket.js', '/js/radio.js', '/js/reminders.js', '/js/report.js', '/js/seal.js', '/js/theme.js', '/js/mic-worklet.js', '/js/speaker-worklet.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -10,15 +10,16 @@ self.addEventListener('fetch', e => {
   e.respondWith(fetch(e.request).then(r => { if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(u.pathname, copy)); } return r; }).catch(() => caches.match(u.pathname)));
 });
 
-// Shift reminders, sent by server/push.js. Every message must show something, or the phone takes the permission away.
+// Shift reminders and new members for coordinators, sent by server/push.js. Every message must show something, or the phone takes the permission away.
 self.addEventListener('push', e => {
   let m = {}; try { m = e.data.json(); } catch { /* shown in general words */ }
   e.waitUntil(self.registration.showNotification(m.title ?? 'Watch It', { body: m.body ?? 'Open the app for your next shift.', tag: m.tag ?? 'watch', renotify: true, icon: '/icons/icon-192.png', vibrate: [300, 150, 300] }));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  const approval = e.notification.tag === 'approval';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async open => {
-    if (!open.length) return self.clients.openWindow('/');
-    await open[0].focus(); open[0].postMessage('shift');
+    if (!open.length) return self.clients.openWindow(approval ? '/#approvals' : '/');
+    await open[0].focus(); open[0].postMessage(approval ? 'approval' : 'shift');
   }));
 });

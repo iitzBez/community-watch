@@ -1,15 +1,16 @@
 // Notifications on members' phones, also when the app is closed: the browsers' own Web Push, which is free.
 // Each message is encrypted for one phone (RFC 8291), so Google, Apple or Mozilla pass it on without reading it.
-import { Fail, SLOT, now, hhmm, text } from './util.js';
+import { Fail, SLOT, DAY, now, hhmm, short, text } from './util.js';
 import { areas } from './areas.js';
 
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS push(endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, stamp TEXT NOT NULL, mac TEXT NOT NULL, key TEXT NOT NULL, auth TEXT NOT NULL, origin TEXT NOT NULL, created INTEGER NOT NULL);
-  CREATE INDEX IF NOT EXISTS ix_push_user ON push(user_id);`;
+  CREATE INDEX IF NOT EXISTS ix_push_user ON push(user_id);
+  CREATE TABLE IF NOT EXISTS approvals(coordinator TEXT NOT NULL, member TEXT NOT NULL, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(coordinator, member));`;
 // The server calls these addresses, so only the browsers' own push services are accepted.
 const SERVICES = /^(fcm\.googleapis\.com|([\w-]+\.)*push\.apple\.com|([\w-]+\.)*push\.services\.mozilla\.com|([\w-]+\.)*notify\.windows\.com)$/;
 const BEFORE = 30 * 60, LATE = 15 * 60; // a reminder half an hour before a shift, and one at the start that is still useful this much later
-const MAX_PHONES = 5, BATCH = 6;        // the free plan allows 50 outgoing requests at a time, and Telegram needs some
+const MAX_PHONES = 5, BATCH = 5, ASKED = 3; // the free plan allows 50 outgoing requests at a time, and Telegram needs some
 
 const utf8 = s => new TextEncoder().encode(s);
 const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
@@ -72,6 +73,37 @@ export async function notify(w, user, message, seconds, only) {
     } catch (e) { console.error(`A notification was not sent. ${e.message}`); return 'later'; }
   }));
   return { sent: results.includes('sent'), retry: !results.includes('sent') && results.includes('later') };
+}
+
+// ---------------------------------------------------------------- new members who wait for approval
+// approvals: which coordinator still has to be told about which member. A row stays until a push service took the message, or until nobody has to be told any more.
+const TELL = `FROM approvals a JOIN users m ON m.id=a.member AND m.status='pending' JOIN users c ON c.id=a.coordinator AND c.coordinator=1 AND c.status='active' AND c.temp IS NULL AND c.area=m.area
+  WHERE EXISTS(SELECT 1 FROM push p WHERE p.user_id=c.id AND p.stamp=c.stamp)`;
+
+/** Call when a member starts to wait. Tells every coordinator of the ward, also those who turn on notifications only later. */
+export function askApproval(w, u) {
+  w.all(`DELETE FROM approvals WHERE member NOT IN (SELECT id FROM users WHERE status='pending') OR coordinator NOT IN (SELECT id FROM users WHERE coordinator=1 AND status='active')`);
+  const to = w.all("SELECT id FROM users WHERE area=? AND coordinator=1 AND status='active'", u.area).map(c => c.id);
+  for (const id of to) w.all('INSERT OR REPLACE INTO approvals(coordinator,member,next) VALUES(?,?,?)', id, u.id, now());
+  w.send(to, 'waiting', short(u)); // for apps that are open
+  w.schedule();
+}
+export const nextApproval = w => Math.max(w.tellAgain ?? 0, w.one(`SELECT MIN(a.next) t ${TELL}`).t ?? Infinity);
+
+export async function tellCoordinators(w) {
+  if ((w.tellAgain ?? 0) > now()) return;
+  w.tellAgain = 0;
+  const due = w.all(`SELECT a.* ${TELL} AND a.next<=? ORDER BY a.next, m.gps_at`, now());
+  await Promise.all([...new Set(due.map(a => a.coordinator))].slice(0, ASKED).map(async id => {
+    const mine = due.filter(a => a.coordinator === id), waiting = w.all("SELECT id FROM users WHERE area=? AND status='pending' ORDER BY gps_at DESC, rowid DESC", w.user(id).area), newest = short(w.user(waiting[0].id));
+    const set = (a, change, ...values) => w.all(`${change} WHERE coordinator=? AND member=? AND next=?`, ...values, id, a.member, a.next);
+    const later = now() + 600;
+    for (const a of mine) { set(a, 'UPDATE approvals SET next=?', later); a.next = later; } // tried again if the server stops halfway
+    // One notification that always shows the latest: a newer one replaces it on the phone.
+    const { retry } = await notify(w, id, { ...waiting.length === 1 ? { title: 'New member waiting for approval', body: `${newest} wants to join the watch. Tap to check and approve.` }
+      : { title: `${waiting.length} members are waiting for approval`, body: `The newest is ${newest}. Tap to check and approve.` }, tag: 'approval' }, 7 * DAY);
+    for (const a of mine) if (retry) set(a, 'UPDATE approvals SET next=?, tries=tries+1', now() + Math.min(3600, 60 * 2 ** Math.min(a.tries, 6))); else set(a, 'DELETE FROM approvals');
+  }));
 }
 
 // ---------------------------------------------------------------- shift reminders

@@ -337,6 +337,9 @@ export class Watch extends DurableObject {
   /** Sends the shift reminders that are due, one run at a time. */
   remind() { return this.reminding ??= push.remind(this).catch(e => { console.error(e.stack ?? e); this.remindAgain = now() + 60; }).finally(() => { this.reminding = null; this.schedule(); }); }
 
+  /** Tells coordinators about members who wait for approval, one run at a time. */
+  tell() { return this.telling ??= push.tellCoordinators(this).catch(e => { console.error(e.stack ?? e); this.tellAgain = now() + 60; }).finally(() => { this.telling = null; this.schedule(); }); }
+
   // ---------------------------------------------------------------- clean-up
   /** A running timer stops Cloudflare from putting the server to sleep, which would drop positions, calls and radio turns. */
   keepAwake() { this.timer ??= setInterval(() => this.tick(), 3000); }
@@ -348,10 +351,10 @@ export class Watch extends DurableObject {
     if (!this.calls.size && !this.floor.size && ![...this.duty.values()].some(d => d.position)) { clearInterval(this.timer); this.timer = undefined; }
   }
 
-  /** Wakes the server when the next patrol runs out, a message or shift reminder must go out or a photo without a report is a day old, even if nobody is connected. */
+  /** Wakes the server when the next patrol runs out, a message or notification must go out or a photo without a report is a day old, even if nobody is connected. */
   schedule() {
     const orphan = this.one('SELECT MIN(created) t FROM photos WHERE token NOT IN (SELECT token FROM incidents)').t;
-    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this));
+    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this), push.nextApproval(this));
     if (next < Infinity) this.ctx.storage.setAlarm(Math.max(next, now()) * 1000 + 1000); else this.ctx.storage.deleteAlarm();
   }
   async alarm() {
@@ -359,7 +362,7 @@ export class Watch extends DurableObject {
     if (this.locked) return this.ctx.storage.setAlarm((t + 3600) * 1000);
     for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
     for (const { id } of this.all('SELECT id FROM photos WHERE created<=? AND token NOT IN (SELECT token FROM incidents)', t - DAY)) this.deletePhoto(id);
-    await Promise.all([this.remind(), this.deliver()]); // these also set the next alarm
+    await Promise.all([this.remind(), this.tell(), this.deliver()]); // these also set the next alarm
   }
   deletePhoto(id) { this.all('DELETE FROM photo_data WHERE id=?', id); this.all('DELETE FROM photos WHERE id=?', id); }
 }

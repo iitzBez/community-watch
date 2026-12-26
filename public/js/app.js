@@ -42,6 +42,10 @@ export async function enter() {
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; }
+  if (location.hash === '#approvals') { // opened with a tap on the notification about a new member
+    history.replaceState(history.state, '', '/');
+    if (S.me.coordinator) { S.view = 'coordinator'; S.section = null; S.choosing = false; }
+  }
   visited(); if (S.view !== 'map') load(S.view);
   draw();
   initMap(pickSection, locate);
@@ -70,6 +74,10 @@ async function connect() {
   });
   hub.on('duty', loadDuty);
   hub.on('bookings', loadBookings);
+  hub.on('waiting', async name => {
+    if (S.reminders !== 'on') toast(`${name} is waiting for approval.`); // otherwise the notification says so
+    if (S.view === 'coordinator') { ui.members = await api('/coordinator/members').catch(() => ui.members); draw(); }
+  });
   hub.on('me', async () => { S.me = await api('/me'); store.set('me', S.me); if (!S.me.coordinator) S.live = false; await enter(); if (joined) await loadDuty(); }); // which positions someone may see can have changed
   hub.on('position', (user, name, sectionId, position, walked) => {
     const p = S.duty.positions.find(p => p.user === user);
@@ -325,7 +333,7 @@ const views = {
       <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
-      <h2>Shift reminders</h2>${S.reminders === 'on' ? html`<p>On. This phone reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
+      <h2>${m.coordinator ? 'Notifications' : 'Shift reminders'}</h2>${S.reminders === 'on' ? html`<p>On. This phone ${m.coordinator && 'tells you when a new member waits for approval, and '}reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
         <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show reminders. Use Chrome on Android, or Safari on an iPhone.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
@@ -351,7 +359,7 @@ const views = {
         ${act(m, 'password', 'Reset password')}`}</div>
       ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
-    return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
+    return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<section><h2>${v} (${l.length})</h2><div class="people">${l.map(row)}</div></section>`; })}
@@ -362,7 +370,9 @@ const views = {
 
 /** Says why this phone does not remind the member of shifts, and what to do about it. Nothing while reminders are on. */
 function reminderNote() {
-  const note = { off: ['Shift reminders are off on this phone.', 'remind', 'Turn on reminders'], install: ['An iPhone can only remind you of shifts once Watch It is on your home screen.', 'install', 'Show me how'],
+  const note = S.me.coordinator ? { off: ['Notifications are off on this phone. Turn them on to hear about new members and your shifts.', 'remind', 'Turn on'], install: ['An iPhone can only tell you about new members and shifts once Watch It is on your home screen.', 'install', 'Show me how'],
+    blocked: ['This phone blocks notifications from Watch It, so you do not hear about new members or shifts. Allow them in the settings of your phone or browser.'] }[S.reminders]
+    : { off: ['Shift reminders are off on this phone.', 'remind', 'Turn on reminders'], install: ['An iPhone can only remind you of shifts once Watch It is on your home screen.', 'install', 'Show me how'],
     blocked: ['This phone blocks notifications from Watch It, so it cannot remind you of shifts. Allow them in the settings of your phone or browser.'] }[S.reminders];
   return note && html`<div class="remind"><p>${note[0]}</p>${note[1] && html`<button class="primary small" data-act="${note[1]}">${note[2]}</button>`}</div>`;
 }
@@ -587,8 +597,8 @@ const actions = {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }
   },
-  remind: async b => { b.textContent = 'One moment'; drawn = ''; try { await turnOn(); toast('Reminders are on. A test notification is on its way.'); } finally { draw(); } },
-  unremind: async () => { await turnOff(); draw(); toast('This phone no longer reminds you of shifts.'); },
+  remind: async b => { b.textContent = 'One moment'; drawn = ''; try { await turnOn(); toast(`${S.me.coordinator ? 'Notifications' : 'Reminders'} are on. A test notification is on its way.`); } finally { draw(); } },
+  unremind: async () => { await turnOff(); draw(); toast(S.me.coordinator ? 'This phone no longer tells you about new members and shifts.' : 'This phone no longer reminds you of shifts.'); },
   install: () => showInstall(),
   password: async () => {
     const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password, at least 10 characters', type: 'password', autocomplete: 'new-password' }] });
@@ -668,6 +678,7 @@ function drawTestBar() {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { S.section = null; go('map'); drawMap(); } }); // a tap on a reminder
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { S.section = null; go('map'); drawMap(); } // a tap on a reminder
+    if (e.data === 'approval' && joined && S.me.coordinator && !here.report && !pocketOpen()) go('coordinator'); });
 }
 boot();

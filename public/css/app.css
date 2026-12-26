@@ -277,3 +277,4 @@ form + .big { margin-top: 10px; }
 .page > header { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
 #view > .list:has(+ h2) > li:last-child { border-bottom: 0; }
 #report .field { border-top: 1px solid var(--line); padding-top: 10px; }
+.remind + p { margin-top: 12px; }
