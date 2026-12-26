@@ -1,9 +1,9 @@
 // Turns microphone sound into 100 ms frames of 8 kHz mu-law (telephone quality, about 8 KB per second).
+const NOTHING = new Float32Array(128);
 class Mic extends AudioWorkletProcessor {
   constructor() { super(); this.frame = new Uint8Array(800); this.n = 0; this.sum = 0; this.count = 0; this.phase = 0; }
   process([input]) {
-    const x = input[0];
-    if (!x) return true;
+    const x = input[0] ?? NOTHING; // a microphone that skips a moment must not make the sound shorter, or the other phone runs dry
     for (const v of x) {
       this.sum += v; this.count++; this.phase += 8000;
       if (this.phase < sampleRate) continue;

@@ -197,7 +197,7 @@ q { display: block; font-style: italic; }
 #ptt.wait { opacity: .7; } #ptt.heard { box-shadow: 0 0 0 10px color-mix(in srgb, var(--brand) 30%, transparent); }
 #radio-status { margin: 24px 0 0; font-weight: 650; min-height: 1.5em; }
 #call { position: fixed; inset: 0; z-index: 2500; display: grid; place-items: center; background: #15121ff2; color: #fff; text-align: center; }
-#call h2 { font-size: 2rem; margin: 0; } #call p { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+#call h2 { font-size: 2rem; margin: 0; } #call p { font-size: 1.15rem; font-variant-numeric: tabular-nums; } #call #call-code { font-size: 1rem; line-height: 1.5; margin-top: 24px; padding: 0 24px; } #call small { color: #cfc8de; } #call #call-check { font-size: .9rem; color: #cfc8de; padding: 0 24px; } #call-check:empty { display: none; } #call-code b { color: var(--lime); font-size: 1.25rem; }
 #call .row { justify-content: center; margin-top: 40px; } #call .primary { background: var(--lime); color: var(--on-lime); }
 
 /* ---- pocket mode: black, because black costs the least battery */

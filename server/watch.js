@@ -35,6 +35,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS revoked(mac TEXT PRIMARY KEY, until INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, by TEXT NOT NULL, target TEXT NOT NULL, what TEXT NOT NULL);`;
 const MAX_SOCKETS = 5, MAX_MESSAGES = 40; // connections per member, and live messages per connection per second (radio needs about 12)
+const OPEN_KEY = /^[A-Za-z0-9+/]{87}=$/, PROMISE = /^[A-Za-z0-9+/]{43}=$/, OLD_APP = 'This is an old version of the app. Close it and open it again.';
 
 export class Watch extends DurableObject {
   constructor(ctx, env) {
@@ -121,7 +122,7 @@ export class Watch extends DurableObject {
     const open = this.sockets(u.id).sort((a, b) => a.deserializeAttachment().at - b.deserializeAttachment().at);
     for (const s of open.slice(0, Math.max(0, open.length - MAX_SOCKETS + 1))) s.close(4002, 'too many connections');
     this.ctx.acceptWebSocket(server, [u.id]);
-    server.serializeAttachment({ user: u.id, area: u.area, at: Date.now(), expires: u.expires, mac: u.mac });
+    server.serializeAttachment({ user: u.id, area: u.area, at: Date.now(), expires: u.expires, mac: u.mac, id: randomHex(8) });
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -149,26 +150,30 @@ export class Watch extends DurableObject {
     if (flow?.second !== second) this.flow.set(socket, { second, count: 1 }); else if (++flow.count > MAX_MESSAGES) return;
     let m; try { m = JSON.parse(data); } catch { return; }
     if (!Array.isArray(m)) return;
-    const [id, method, a, b, c] = m, channel = a === 'all' ? 'all' : 'section';
+    const [id, method, a, b, c] = m, device = socket.deserializeAttachment(), channel = a === 'all' ? 'all' : 'section';
     let result = null;
     switch (method) {
       case 'Move': result = validFix({ lat: a, lon: b, accuracy: c }) ? this.move(user, a, b, c) : null; break;
-      case 'Talk': result = this.talk(user, channel); break;
-      case 'Audio': if (typeof b === 'string') this.audio(user, channel, b); break;
+      case 'Key': if (OPEN_KEY.test(a)) this.addKey(socket, device, a); break;
+      case 'Talk': result = this.talk(user, channel, device); break;
+      case 'TalkKeys': if (Array.isArray(b)) this.talkKeys(user, channel, device, b); break;
+      case 'Audio': if (typeof b === 'string') this.audio(user, channel, device, b); break;
       case 'StopTalking': this.stopTalking(user, channel); break;
-      case 'Dial': result = this.dial(user, String(a)); break;
-      case 'Answer': this.answer(user); break;
-      case 'HangUp': this.hangUp(user, 'ended'); break;
-      case 'CallAudio': if (typeof a === 'string') this.callAudio(user, a); break;
+      case 'Dial': result = this.dial(user, String(a), device, b); break;
+      case 'Answer': if (OPEN_KEY.test(a)) this.answer(user, device, a); break;
+      case 'CallKey': if (OPEN_KEY.test(a)) this.callKey(user, device, a); break;
+      case 'HangUp': if (this.inCall(user, device)) this.hangUp(user, 'ended'); break;
+      case 'CallAudio': if (typeof a === 'string') this.callAudio(user, device, a); break;
     }
     if (id) socket.send(JSON.stringify(['reply', id, result]));
   }
   webSocketClose(socket) { this.gone(socket); }
   webSocketError(socket) { this.gone(socket); }
   gone(socket) {
-    const { user } = socket.deserializeAttachment();
+    const { user, id } = socket.deserializeAttachment(), call = this.calls.get(user);
     try { socket.close(1000); } catch { /* already closed */ }
-    if (!this.sockets(user).some(s => s !== socket)) this.hangUp(user, 'connection lost');
+    // A call belongs to one phone at each end. While it rings, any phone of the person called may still answer.
+    if (call && (call.devices.includes(id) || !call.answered && call.to === user && !this.sockets(user).some(s => s.deserializeAttachment().id !== id))) this.hangUp(user, 'connection lost');
   }
 
   // ---------------------------------------------------------------- patrols
@@ -183,6 +188,7 @@ export class Watch extends DurableObject {
     this.duty.set(u.id, { patrol, area: u.area, name: short(u), position: null, visited: new Set() });
     this.schedule();
     this.sendArea(u.area, 'duty');
+    this.tellSpeakers(u.id, this.devices([u.id]));
   }
   setEnds(user, ends) {
     const { patrol } = this.duty.get(user);
@@ -221,23 +227,50 @@ export class Watch extends DurableObject {
     return this.coverage(d);
   }
 
+  // ---------------------------------------------------------------- end-to-end encryption
+  // Phones lock the sound themselves (public/js/seal.js). The server hands round their open keys and passes on what it cannot open. It never sees a secret key.
+  /** The connections of these members that can take part: [connection id, open key]. */
+  devices(users) { return [...new Set(users)].flatMap(u => this.sockets(u)).map(s => s.deserializeAttachment()).filter(d => d.key).map(d => [d.id, d.key]); }
+  sendTo(user, id, ...message) { for (const s of this.sockets(user)) if (s.deserializeAttachment().id === id) try { s.send(JSON.stringify(message)); } catch { /* closing */ } }
+  addKey(socket, device, key) {
+    // The same phone after losing signal: its old connection may not have been noticed as lost yet.
+    for (const s of this.sockets(device.user)) { const old = s.deserializeAttachment(); if (old.key === key && old.id !== device.id) { this.gone(s); } }
+    socket.serializeAttachment({ ...device, key });
+    this.tellSpeakers(device.user, [[device.id, key]]);
+  }
+  /** Someone who starts listening in the middle of a turn needs its key as well. */
+  tellSpeakers(user, devices) {
+    if (!devices.length || !this.onDuty(user)) return;
+    for (const [key, f] of this.floor) if (f.user !== user && this.listeners(key).includes(user)) this.sendTo(f.user, f.device, 'listeners', key.endsWith(':all') ? 'all' : 'section', devices);
+  }
+
   // ---------------------------------------------------------------- radio: one person talks at a time
   channelKey(d, channel) { return channel === 'all' ? `${d.area}:all` : d.patrol.section_id; }
   listeners(key) { return [...this.duty.values()].filter(d => d.patrol.ends > now() && (key === `${d.area}:all` || key === d.patrol.section_id)).map(d => d.patrol.user_id); }
 
-  talk(user, channel) {
+  /** Answers with the phones that listen, or with the reason why not. */
+  talk(user, channel, device) {
     const d = this.onDuty(user);
     if (!d) return 'Check in for your shift to use the radio.';
+    if (!device.key) return OLD_APP;
     const key = this.channelKey(d, channel), f = this.floor.get(key), t = now();
     if (f && f.user !== user && t - f.last <= 3 && t - f.since < 60) return 'Someone else is talking.';
-    this.floor.set(key, { user, since: t, last: t });
-    this.send(this.listeners(key), 'floor', channel, user, d.name);
+    this.floor.set(key, { user, device: device.id, since: t, last: t });
+    const listeners = this.listeners(key);
+    this.send(listeners, 'floor', channel, user, d.name);
     this.keepAwake();
-    return null;
+    return this.devices(listeners.filter(u => u !== user));
   }
-  audio(user, channel, data) {
+  /** Passes on the key of this turn, locked separately for each phone. */
+  talkKeys(user, channel, device, keys) {
+    const d = this.onDuty(user), key = d && this.channelKey(d, channel);
+    if (!d || this.floor.get(key)?.device !== device.id) return;
+    const locked = new Map(keys.slice(0, 80).filter(k => Array.isArray(k) && typeof k[1] === 'string' && k[1].length <= 100));
+    for (const u of this.listeners(key)) if (u !== user) for (const s of this.sockets(u)) { const k = locked.get(s.deserializeAttachment().id); if (k) try { s.send(JSON.stringify(['turnKey', channel, user, device.key, k])); } catch { /* closing */ } }
+  }
+  audio(user, channel, device, data) {
     const d = this.onDuty(user), key = d && this.channelKey(d, channel), f = d && this.floor.get(key);
-    if (f?.user !== user || now() - f.since >= 60) return;
+    if (f?.device !== device.id || now() - f.since >= 60) return;
     f.last = now();
     this.send(this.listeners(key).filter(u => u !== user), 'audio', channel, user, data);
   }
@@ -249,36 +282,47 @@ export class Watch extends DurableObject {
   }
 
   // ---------------------------------------------------------------- one-to-one calls between people on duty
-  dial(user, to) {
+  /** promise: a fingerprint of the key the caller's phone will send once the call is answered. */
+  dial(user, to, device, promise) {
     const me = this.onDuty(user), other = this.onDuty(to);
     if (!me) return 'Check in for your shift to make calls.';
+    if (!device.key || !PROMISE.test(promise)) return OLD_APP;
     if (user === to || other?.area !== me.area) return 'That person is no longer on duty.';
     if (!this.connected(to)) return `${other.name} is not connected right now.`;
+    if (!this.devices([to]).length) return `${other.name} has an old version of the app open. It must be closed and opened again.`;
     if (this.calls.has(user)) return 'You are already in a call.';
     if (this.calls.has(to)) return `${other.name} is on another call.`;
-    const call = { from: user, to, answered: false, started: now() };
+    const call = { from: user, to, devices: [device.id], answered: false, started: now() }; // devices: the caller's connection, then the one that answered
     this.calls.set(user, call).set(to, call);
-    this.send([to], 'call', 'incoming', user, me.name);
-    this.send([user], 'call', 'ringing', to, other.name);
+    this.send([to], 'call', 'incoming', user, me.name, promise);
+    this.sendTo(user, device.id, 'call', 'ringing', to, other.name);
     this.keepAwake();
     return null;
   }
-  answer(user) {
+  answer(user, device, key) {
     const call = this.calls.get(user);
     if (!call || call.to !== user || call.answered) return;
-    call.answered = true;
-    this.send([call.to], 'call', 'connected', call.from, this.duty.get(call.from)?.name);
-    this.send([call.from], 'call', 'connected', call.to, this.duty.get(call.to)?.name);
+    call.answered = true; call.devices.push(device.id);
+    this.sendTo(user, device.id, 'call', 'connected', call.from, this.duty.get(call.from)?.name);
+    for (const s of this.sockets(user)) { const { id } = s.deserializeAttachment(); if (id !== device.id) this.sendTo(user, id, 'call', 'ended', null, 'answered on another phone'); }
+    this.sendTo(call.from, call.devices[0], 'call', 'connected', call.to, this.duty.get(call.to)?.name, key);
+  }
+  /** Ringing calls belong to every phone of the person called, answered ones to the two phones in use. */
+  inCall(user, device) { const call = this.calls.get(user); return !!call && (call.devices.includes(device.id) || !call.answered && call.to === user); }
+  callKey(user, device, key) {
+    const call = this.calls.get(user);
+    if (call?.answered && call.devices[0] === device.id) this.sendTo(call.to, call.devices[1], 'callKey', key);
   }
   hangUp(user, reason) {
     const call = this.calls.get(user);
     if (!call) return;
     this.calls.delete(call.from); this.calls.delete(call.to);
-    this.send([call.from, call.to], 'call', 'ended', null, reason);
+    if (call.answered) { this.sendTo(call.from, call.devices[0], 'call', 'ended', null, reason); this.sendTo(call.to, call.devices[1], 'call', 'ended', null, reason); }
+    else { this.sendTo(call.from, call.devices[0], 'call', 'ended', null, reason); this.send([call.to], 'call', 'ended', null, reason); }
   }
-  callAudio(user, data) {
-    const call = this.calls.get(user);
-    if (call?.answered) this.send([user === call.from ? call.to : call.from], 'callAudio', data);
+  callAudio(user, device, data) {
+    const call = this.calls.get(user), side = call?.answered ? call.devices.indexOf(device.id) : -1;
+    if (side >= 0) this.sendTo(side ? call.from : call.to, call.devices[1 - side], 'callAudio', data);
   }
 
   /** Sends what is waiting for Telegram. One run at a time, so nothing goes out twice. */

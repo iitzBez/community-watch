@@ -4,6 +4,8 @@ export class Hub {
   on(name, handler) { this.handlers[name] = handler; }
   onreconnecting(f) { this.down.push(f); }
   onreconnected(f) { this.up.push(f); }
+  /** Runs on every new connection, before anything else is sent. */
+  onopen(f) { this.opened = f; }
 
   /** Resolves to true once connected, or false when the first try failed. It keeps trying either way. */
   start() {
@@ -31,6 +33,7 @@ export class Hub {
       this.state = 'Connected'; this.tries = 0; this.heard = Date.now();
       clearInterval(this.beat);
       this.beat = setInterval(() => { if (Date.now() - this.heard > 25000) this.lost(); else socket.send('ping'); }, 8000);
+      this.opened?.();
       if (this.first) { this.first(true); this.first = null; } else this.up.forEach(f => f());
     };
     socket.onmessage = e => {
