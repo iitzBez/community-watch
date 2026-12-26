@@ -321,6 +321,7 @@ const views = {
     const m = S.me;
     return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
       ${m.coordinator && html`<div class="stack"><button class="primary big" data-go="coordinator">Manage members</button><button class="quiet big" data-act="live">Live patrols</button></div>`}
+      <h2>Light or dark</h2><div class="switch" role="group" aria-label="Light or dark">${[['light', 'Light'], ['dark', 'Dark'], ['phone', 'Automatic']].map(([k, v]) => html`<button data-act="look" data-id="${k}" aria-pressed="${String(window.look.value === k)}">${v}</button>`)}</div>
       <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
@@ -580,6 +581,7 @@ const actions = {
   calllist: () => { const d = $('#dialog'); ui.calling = ' '; drawCallList(); d.onclose = () => { ui.calling = null; }; d.showModal(); },
   closelist: () => $('#dialog').close(''),
   filter: b => { ui.filter = b.dataset.id; draw(); },
+  look: b => { window.look.set(b.dataset.id); draw(); },
   show: b => { const i = S.incidents.find(i => i.token === b.dataset.id); S.section = null; go('map'); drawMap(); flyTo(i.lat, i.lon); },
   close: async b => {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });

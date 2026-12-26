@@ -1,15 +1,13 @@
 /* Jacaranda violet for the watch, hi-vis lime for people on duty, red only for reporting. */
 @font-face { font-family: Overpass; src: url(/fonts/overpass.woff2) format('woff2'); font-weight: 100 900; font-display: swap; }
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #f5f3fa; --panel: #fff; --ink: #1e1930; --soft: #615a78; --line: #cbc4dc; --fill: #ebe7f4;
   --brand: #5b3ba6; --on-brand: #fff; --lime: #d3f03a; --on-lime: #1b2004; --red: #c8202f; --amber: #8a5200;
   --r: 10px; --nav: 52px; --shadow: 0 6px 24px #1e193029;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #15121f; --panel: #1f1b2d; --ink: #efecf8; --soft: #aaa3c2; --line: #4b4269; --fill: #2b2540; --brand: #b79bf5; --on-brand: #1c1035; --red: #d93343; --amber: #f3b661; --shadow: 0 6px 24px #0008; }
-  .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.85) saturate(.5); }
-}
+[data-theme=dark] { color-scheme: dark; --bg: #15121f; --panel: #1f1b2d; --ink: #efecf8; --soft: #aaa3c2; --line: #4b4269; --fill: #2b2540; --brand: #b79bf5; --on-brand: #1c1035; --red: #d93343; --amber: #f3b661; --shadow: 0 6px 24px #0008; }
+[data-theme=dark] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.85) saturate(.5); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; }
@@ -37,7 +35,7 @@ button:disabled { cursor: default; opacity: .6; }
 .dark { background: var(--on-lime); color: var(--lime); }
 .outline { box-shadow: inset 0 0 0 2px currentColor; }
 .bad { color: var(--red); }
-@media (prefers-color-scheme: dark) { .quiet.bad { color: #ff8b95; } }
+[data-theme=dark] .quiet.bad { color: #ff8b95; }
 .big { width: 100%; min-height: 44px; font-size: 1.03rem; }
 .big + .big, .big + .hint { margin-top: 8px; }
 .small:is(button, .button) { padding: 6px 11px 4px; min-height: 36px; font-size: .92rem; color: inherit; }
