@@ -122,6 +122,12 @@ dotnet run -c Release --project tools\AreaBuilder -- --halve areas\e94.json
 
 Halving keeps the old section ids, so it is also safe for an area in use, but run it only once. Section names come from the nearest suburb on the map, which is often wrong near the edge of the ward. Correct `suburb` in the file before halving, because halving names the sections again. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
 
+When the borders change and a ward in use has grown, download its new official border and add only the missing streets. They become new sections at the end; existing sections, streets and bookings stay as they are. Check the suburb names of the new sections afterwards:
+
+```powershell
+dotnet run -c Release --project tools\AreaBuilder -- --extend ward42.geojson areas\w42.json
+```
+
 Then set the ward up in the app, as any coordinator:
 
 1. Make a bot for the ward with BotFather in Telegram. In Cloudflare save its token as a secret. The name is `TELEGRAM_TOKEN_` with province, city and ward, for example `TELEGRAM_TOKEN_GAUTENG_PRETORIA_WARD43`. For a shorter one, add `"secret":"GAUTENG_PTA_WARD43"` to the ward file, after the province. Never change it for a ward in use without renaming the secret too.
@@ -136,4 +142,4 @@ Connect the Telegram group, decide who belongs in it, and have the privacy notic
 
 ## Credits
 
-Map data © OpenStreetMap contributors (ODbL). Ward borders: Municipal Demarcation Board, wards 2026 (Ward 42 still has an older border from OpenStreetMap). Leaflet (BSD-2), Overpass typeface (OFL).
+Map data © OpenStreetMap contributors (ODbL). Ward borders: Municipal Demarcation Board, wards 2026. Leaflet (BSD-2), Overpass typeface (OFL).

@@ -4,15 +4,23 @@
 //
 // The boundary is one ward from the Municipal Demarcation Board, saved as GeoJSON (see README.md). The number of a relation on
 // openstreetmap.org works too, but the wards there are from before 2016.
+//
+//   dotnet run --project tools/AreaBuilder -- --extend <boundary.geojson> <area.json> [overpass-dump.json]
+//
+// adds the streets of a ward that has grown, as new sections of about 2 km. Existing sections and streets are not changed.
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 if (args is ["--halve", var halveFile, ..]) return Halve.Run(halveFile, args.Length > 2 ? double.Parse(args[2]) : 1500);
+var old = args is ["--extend", _, var grown, ..] ? JsonNode.Parse(File.ReadAllText(grown))! : null;
+if (old != null) args = [args[1], (string)old["id"]!, (string)old["name"]!, (string)old["city"]!, (string)old["province"]!, args[2], .. args[3..]];
 if (args.Length < 6) { Console.Error.WriteLine("Usage: <boundary.geojson> <areaId> <name> <city> <province> <output.json> [dump.json]"); return 1; }
-const int MinStreets = 4, MaxStreets = 8;
-const double LongStreet = 1150, PartLength = 800, TargetLength = 4200;
+var (MinStreets, MaxStreets, TargetLength, lengthWeight) = old == null ? (4, 8, 4200.0, 40) : (2, 6, 1900.0, 300);
+const double LongStreet = 1150, PartLength = 800;
 var (relId, areaId, areaName, city, province, output) = (args[0], args[1], args[2], args[3], args[4], args[5]);
 var official = File.Exists(relId) ? OfficialRings(relId) : null;
+if (official == null && old != null) { Console.Error.WriteLine("--extend needs the GeoJSON file of the new boundary."); return 1; }
 if (official == null && !long.TryParse(relId, out _)) { Console.Error.WriteLine("The boundary must be a GeoJSON file or the number of a relation."); return 1; }
 
 string raw;
@@ -71,7 +79,12 @@ while (pieces.Count > 0)
 }
 }
 Geo.Lat0 = rings[0].Average(p => p.Lat);
-bool InArea(P p) => rings.Any(r => Geo.Inside(p, r)) || rings.Any(r => Geo.DistToLine(p, r) < 30);
+List<P> Line(JsonNode? l) => l!.AsArray().Select(p => new P((double)p![0]!, (double)p[1]!)).ToList();
+var oldRings = old == null ? [] : old["boundary"]!.AsArray().Select(Line).ToList();
+var oldStreets = (old?["streets"]!.AsArray() ?? []).Select(s => (Name: (string)s!["name"]!, Lines: s["lines"]!.AsArray().Select(Line).ToList())).ToLookup(s => s.Name, s => s.Lines);
+bool Near(P p, List<P> r) => Geo.Inside(p, r) || Geo.DistToLine(p, r) < 30;
+// When extending: of a street that is already in the ward only the part outside the old boundary, and of a new one everything.
+bool InArea(P p, string street) => rings.Any(r => Near(p, r)) && !(oldStreets.Contains(street) && oldRings.Any(r => Near(p, r)));
 
 // ---- streets: clip to the boundary, then cut very long streets into walkable parts
 var streets = new List<Unit>();
@@ -85,15 +98,16 @@ foreach (var g in ways.GroupBy(w => Tag(w, "name")!))
         var cur = new List<P>();
         foreach (var p in Geo.Densify(Geometry(w), 15))
         {
-            if (InArea(p)) cur.Add(p);
+            if (InArea(p, g.Key)) cur.Add(p);
             else { if (cur.Count > 1) lines.Add(cur); cur = []; }
         }
         if (cur.Count > 1) lines.Add(cur);
     }
     var total = lines.Sum(Geo.Length);
-    if (total < 25) continue;
+    if (total < (oldStreets.Contains(g.Key) ? 60 : 25)) continue;
+    if (old != null && !lines.Any(l => l.Count(p => rings.Any(r => Geo.Inside(p, r))) > 1)) continue; // the end of a street of the next ward
     var parts = total > LongStreet ? (int)Math.Ceiling(total / PartLength) : 1;
-    if (parts == 1) { streets.Add(new Unit(g.Key, null, lines)); continue; }
+    if (parts == 1) { streets.Add(new Unit(g.Key, Further(g.Key, lines), lines)); continue; }
 
     var pts = lines.SelectMany(l => l).Select(Geo.XY).ToList();
     double mx = pts.Average(p => p.X), my = pts.Average(p => p.Y);
@@ -123,8 +137,18 @@ foreach (var g in ways.GroupBy(w => Tag(w, "name")!))
     {
         var pos = ascending ? i : parts - 1 - i;
         var label = pos == 0 ? lo : pos == parts - 1 ? hi : parts == 3 ? "middle" : $"middle {pos}";
-        if (buckets[i].Count > 0) streets.Add(new Unit(g.Key, label, buckets[i]));
+        if (buckets[i].Count > 0) streets.Add(new Unit(g.Key, Further(g.Key, buckets[i]) is { } far ? $"{far} {i + 1}" : label, buckets[i]));
     }
+}
+
+if (streets.Count == 0) { Console.WriteLine("No streets to add."); return 0; }
+// The new end of a street that is already in the ward, seen from the part that was there.
+string? Further(string name, List<List<P>> lines)
+{
+    var was = oldStreets[name].SelectMany(l => l).SelectMany(l => l).ToList();
+    if (was.Count == 0) return null;
+    var now = lines.SelectMany(l => l).ToList(); var (x, y) = Geo.XY(new P(now.Average(p => p.Lat), now.Average(p => p.Lon))); var (u, v) = Geo.XY(new P(was.Average(p => p.Lat), was.Average(p => p.Lon)));
+    return "far " + (Math.Abs(y - v) > Math.Abs(x - u) ? y > v ? "north" : "south" : x > u ? "east" : "west");
 }
 
 // ---- which streets touch
@@ -140,7 +164,7 @@ for (var i = 0; i < n; i++)
 
 // ---- group into sections: compact, connected, 4-8 streets, similar walking distance (simulated annealing, fixed seed)
 var totalLen = streets.Sum(s => s.Len);
-var k = Math.Clamp((int)Math.Round(totalLen / TargetLength), (int)Math.Ceiling(n / 7.0), Math.Max(1, n / MinStreets));
+var k = Math.Clamp((int)Math.Round(totalLen / TargetLength), (int)Math.Ceiling(n / (MaxStreets - 1.0)), Math.Max(1, n / MinStreets));
 double SectionCost(List<int> m)
 {
     if (m.Count == 0) return 1e7;
@@ -157,7 +181,7 @@ double SectionCost(List<int> m)
     cost += (m.Count - distinct) * 500;
     if (distinct < MinStreets) cost += (MinStreets - distinct) * 4000;
     if (distinct > MaxStreets) cost += (distinct - MaxStreets) * 4000;
-    var over = (len - TargetLength) / 1000; cost += over * over * 40;
+    var over = (len - TargetLength) / 1000; cost += over * over * lengthWeight;
     return cost;
 }
 List<List<int>> best = []; var bestCost = double.MaxValue;
@@ -203,6 +227,7 @@ var sections = ordered.Select((m, idx) =>
     return new { id = $"{areaId}-{idx + 1:00}", number = idx + 1, name = $"{sub} {perSuburb[sub]}", suburb = sub, length = Math.Round(m.Sum(i => streets[i].Len)), members = m };
 }).ToList();
 
+if (old != null) return Extend();
 double[] Pt(P p) => [Math.Round(p.Lat, 6), Math.Round(p.Lon, 6)];
 var result = new
 {
@@ -219,8 +244,30 @@ File.WriteAllText(output, JsonSerializer.Serialize(result, new JsonSerializerOpt
 foreach (var s in sections)
     Console.WriteLine($"{s.number,2} {s.name,-24} {s.members.Count} streets {s.length / 1000:0.0} km  cost {SectionCost(s.members):0}  {string.Join(", ", s.members.Select(i => streets[i].Name + (streets[i].Part is { } p ? $" ({p})" : "")))}");
 Console.WriteLine($"{n} street parts, {sections.Count} sections -> {output}");
-if (sections.Any(s => s.members.Select(i => streets[i].Name).Distinct().Count() is < MinStreets or > MaxStreets)) Console.WriteLine("WARNING: some sections fall outside 4-8 streets.");
+if (sections.Any(s => s.members.Select(i => streets[i].Name).Distinct().Count() is var c && (c < MinStreets || c > MaxStreets))) Console.WriteLine("WARNING: some sections fall outside 4-8 streets.");
 return 0;
+
+int Extend()
+{
+    static int Last(JsonNode list, string pattern) => list.AsArray().Max(x => int.Parse(System.Text.RegularExpressions.Regex.Match((string)x!["id"]!, pattern).Groups[1].Value));
+    JsonArray Points(List<P> l, double tolerance) => [.. Geo.Simplify(l, tolerance).Select(p => (JsonNode)new JsonArray(JsonValue.Create(Math.Round(p.Lat, 6)), JsonValue.Create(Math.Round(p.Lon, 6))))];
+    var (secs, strs) = (old!["sections"]!.AsArray(), old["streets"]!.AsArray());
+    int id = Last(secs, @"-(\d+)b?$"), street = Last(strs, @"-s(\d+)$"), number = secs.Max(s => (int)s!["number"]!);
+    var names = secs.GroupBy(s => (string)s!["suburb"]!).ToDictionary(g => g.Key, g => g.Count());
+    foreach (var m in ordered)
+    {
+        var (sub, key) = (Suburb(m), $"{areaId}-{++id:00}"); names[sub] = names.GetValueOrDefault(sub) + 1;
+        secs.Add(new JsonObject { ["id"] = key, ["number"] = ++number, ["name"] = $"{sub} {names[sub]}", ["suburb"] = sub, ["length"] = Math.Round(m.Sum(i => streets[i].Len)) });
+        foreach (var s in m.Select(i => streets[i]).OrderBy(s => s.Name))
+            strs.Add(new JsonObject { ["id"] = $"{areaId}-s{++street:000}", ["name"] = s.Name, ["part"] = s.Part, ["section"] = key, ["length"] = Math.Round(s.Len), ["lines"] = new JsonArray([.. s.Lines.Select(l => Points(l, 2))]) });
+        Console.WriteLine($"{number,3} {key} {sub} {names[sub]}: {m.Sum(i => streets[i].Len) / 1000:0.0} km, cost {SectionCost(m):0}, {string.Join(", ", m.Select(i => $"{streets[i].Name}{(streets[i].Part is { } p ? $" ({p})" : "")} {streets[i].Len:0}"))}");
+    }
+    old["boundary"] = new JsonArray([.. rings.Select(r => Points(r, 4))]);
+    old["source"] = "Streets: OpenStreetMap (ODbL). Boundary: Municipal Demarcation Board, wards 2026";
+    File.WriteAllText(output, old.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+    Console.WriteLine($"{n} street parts, {ordered.Count} new sections -> {output}");
+    return 0;
+}
 
 static List<List<P>> OfficialRings(string file)
 {
