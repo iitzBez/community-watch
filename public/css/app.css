@@ -41,6 +41,8 @@ button:disabled { cursor: default; opacity: .6; }
 .small:is(button, .button) { padding: 6px 11px 4px; min-height: 36px; font-size: .92rem; color: inherit; }
 .primary.small { color: var(--on-brand); }
 .iconbtn { width: 40px; padding: 0; border-radius: 50%; background: var(--fill); flex: none; }
+.verify { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; padding: 6px 8px 6px 12px; background: var(--fill); border-radius: 12px; } .verify b { margin-left: 4px; font-size: 1.3rem; letter-spacing: .12em; } .verify .button { background: var(--brand); color: var(--on-brand); }
+.mypin { margin: 14px 0; padding: 14px 16px; text-align: center; background: var(--fill); border-radius: 14px; } .mypin b { display: block; margin: 2px 0 6px; font-size: 2.8rem; line-height: 1.15; letter-spacing: .22em; text-indent: .22em; color: var(--brand); } .mypin p { margin: 0; font-size: .92rem; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .row.end { justify-content: flex-end; }
 .stack { display: grid; gap: 8px; margin-top: 14px; }

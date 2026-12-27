@@ -52,7 +52,7 @@ const setupOpen = (w, ward) => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users
 const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
-const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), patrols: u.walks, badge: badge(u.walks),
+const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, pin: u.temp ? null : w.pin(u), coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), patrols: u.walks, badge: badge(u.walks),
   telegram: u.status === 'active' && !u.temp ? telegram.group(w, u.area)?.title ?? null : null }); // where reports go
 /** Deletes a member with everything that is theirs. Used by members themselves and by coordinators. */
 function removeMember(w, u) {
@@ -196,7 +196,7 @@ const routes = [
     const right = await sameText(text(b.value).toUpperCase(), text(w.env.SETUP_CODE).toUpperCase());
     if (!right || !setupOpen(w, u.area) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
     w.audit(u.id, u.id, 'setup');
-    return meDto(w, w.full(w.one("UPDATE users SET coordinator=1, status='active' WHERE id=? RETURNING *", u.id)));
+    return meDto(w, w.full(w.one("UPDATE users SET coordinator=1, status='active', pin=NULL WHERE id=? RETURNING *", u.id)));
   }, 'auth'],
 
   ['POST', '/api/me/password', ANY, async ({ w, u, b, request }) => {
@@ -421,7 +421,7 @@ const routes = [
   // ---------------------------------------------------------------- coordinators
   ['GET', '/api/coordinator/members', COORDINATOR, ({ w, u }) => {
     const all = w.all('SELECT * FROM users WHERE area=? ORDER BY created DESC', u.area).map(m => w.full(m)), home = m => `${m.house}|${m.street}`.toUpperCase(), homes = Object.groupBy(all, home);
-    return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, coordinator: !!m.coordinator, badge: badge(m.walks),
+    return all.map(m => ({ id: m.id, first: m.first, last: m.last, phone: m.phone, house: m.house, street: m.street, streetListed: !!m.street_listed, status: m.status, pin: w.pin(m), coordinator: !!m.coordinator, badge: badge(m.walks),
       gpsDistance: m.gps_distance, gpsAccuracy: m.gps_accuracy, gpsAt: m.gps_at, created: m.created, sameAddress: homes[home(m)].filter(o => o.id !== m.id).map(o => `${o.first} ${o.last}`) }));
   }],
   ['GET', '/api/coordinator/members/:id/history', COORDINATOR, ({ w, u, p }) => {
@@ -480,7 +480,7 @@ const routes = [
     if (pass) {
       w.all('UPDATE users SET pass=?, stamp=?, temp=? WHERE id=?', pass, randomHex(12), now() + TEMPORARY, m.id);
       w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);
-    } else w.all(`UPDATE users SET ${change} WHERE id=?`, m.id);
+    } else w.all(`UPDATE users SET ${change}, pin=NULL WHERE id=?`, m.id);
     w.audit(u.id, m.id, p.action);
     if (['approve', 'reject'].includes(p.action)) push.tellDecision(w, m.id);
     if (p.action === 'suspend') {

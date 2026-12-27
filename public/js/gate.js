@@ -83,7 +83,7 @@ const waiting = () => {
   const s = S.me.status;
   return html`${brand()}<h1>${s === 'pending' ? 'Waiting for approval' : s === 'rejected' ? 'Not approved' : 'Membership suspended'}</h1>
     <p>${s === 'pending' ? 'Your location check passed. A coordinator now checks your name and address. This page opens the app by itself once you are approved.'
-      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${s === 'pending' && html`<div id="gate-note"></div>`}${footer(s === 'pending')}`;
+      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${s === 'pending' && S.me.pin && html`<div class="mypin"><span>Your PIN</span><b aria-label="${[...S.me.pin].join(' ')}">${S.me.pin}</b><p>A coordinator may contact you on WhatsApp and ask for this PIN, your name and your address. Do not give the PIN to anyone else. A coordinator never asks for your password.</p></div>`}${s === 'pending' && html`<div id="gate-note"></div>`}${footer(s === 'pending')}`;
 };
 const footer = (code = true) => html`<div class="stack">${code && S.config.areas.find(a => a.id === S.me.area)?.setup && html`<button class="quiet big" data-gate="code">I have a coordinator setup code</button>`}<button class="quiet big" data-gate="logout">Sign out</button></div>`;
 

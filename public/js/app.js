@@ -379,7 +379,9 @@ const views = {
     if (!ui.members) return html`<h1>Members</h1><p>Loading</p>`;
     const waiting = ui.members.filter(m => m.status === 'pending'), rest = ui.members.filter(m => m.status !== 'pending').sort((a, b) => `${a.first} ${a.last}`.localeCompare(`${b.first} ${b.last}`));
     const act = (m, a, label, cls = 'quiet') => html`<button class="${cls} small" data-act="member" data-id="${m.id}" data-do="${a}">${label}</button>`;
-    const card = m => html`<article class="member"><h3>${foil(m.badge)}${m.first} ${m.last}</h3>${about(m)}</article>`;
+    // Opens WhatsApp with a message ready to send. It does not say what the person should answer, so that the answer proves something.
+    const contact = m => `https://wa.me/${m.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Hi ${m.first}, this is ${S.me.first} ${S.me.last}, coordinator of the ${S.area.name} community watch. You registered on Watch It, and I need to verify your details before I can approve you.\n\nPlease reply with:\n1. The 4-digit PIN on your "Waiting for approval" screen in Watch It\n2. Your name and surname\n3. The address you registered with (house number and street)\n\nPlease do not send your password. Thank you!`)}`;
+    const card = m => html`<article class="member"><h3>${foil(m.badge)}${m.first} ${m.last}</h3><div class="verify"><span>PIN <b>${m.pin}</b></span><a class="button quiet small" href="${contact(m)}" target="_blank" rel="noopener noreferrer" aria-label="Contact ${m.first} ${m.last} on WhatsApp">${icon('phone')} Contact</a></div>${about(m)}</article>`;
     // One line per member; tapping it opens the rest.
     const row = m => html`<details class="person" id="m-${m.id}" data-find="${`${m.first} ${m.last} ${m.house} ${m.street}${m.coordinator ? ' coordinator' : ''}`.toLowerCase()}" data-phone="${m.phone.replace(/^\+27/, '0')}">
       <summary>${foil(m.badge)}<b>${m.first} ${m.last}</b>${m.coordinator && html`<em>Coordinator</em>`}<span>${m.house} ${m.street}</span></summary>${about(m)}</details>`;
@@ -392,7 +394,7 @@ const views = {
         ${act(m, 'password', 'Reset password')}`}${act(m, 'address', 'Correct address')}</div>
       ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
-    return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
+    return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Tap Contact to ask on WhatsApp for their PIN, name and address. Approve only if everything matches what you see here. A location can be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<details class="person group" id="g-${k}"><summary><h2>${v}</h2><i>${l.length}</i></summary><div class="people">${l.map(row)}</div></details>`; })}

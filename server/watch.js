@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { areas } from './areas.js';
 import { handle, member } from './api.js';
-import { Fail, DAY, GRACE, now, randomHex, short, validFix } from './util.js';
+import { Fail, DAY, GRACE, now, randomHex, randomWord, short, validFix } from './util.js';
 import { unlock, lookup, columns, hashPassword, checkPassword } from './vault.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
@@ -55,6 +55,7 @@ export class Watch extends DurableObject {
     const columns = this.all('PRAGMA table_info(users)').map(c => c.name);
     if (!columns.includes('sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
     if (!columns.includes('temp')) this.sql.exec('ALTER TABLE users ADD COLUMN temp INTEGER'); // when a coordinator's temporary password runs out
+    if (!columns.includes('pin')) this.sql.exec('ALTER TABLE users ADD COLUMN pin TEXT'); // only while someone waits for approval
     if (!this.all('PRAGMA table_info(bookings)').some(c => c.name === 'reminded')) this.sql.exec('ALTER TABLE bookings ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0'); // see push.js
     // Bookings used to be per hour. Each becomes two half hours; "hour" remembers that, so that the history of the past does not change.
     if (!this.all('PRAGMA table_info(bookings)').some(c => c.name === 'hour')) {
@@ -101,6 +102,15 @@ export class Watch extends DurableObject {
   /** A row from users with the personal details filled in. "lookup" is what the phone column holds. */
   full(row) { return row && { ...row, lookup: row.phone, ...this.people.get(row.id) }; }
   name(id) { return short(this.people.get(id)); }
+  /** The PIN that someone who waits for approval sees, and the coordinators too. Made when first needed, different for everyone who waits. */
+  pin(u) {
+    if (u.status !== 'pending') return null;
+    if (u.pin) return u.pin;
+    let pin, tries = 0;
+    do pin = randomWord(4, '0123456789'); while (this.one('SELECT 1 FROM users WHERE pin=?', pin) && ++tries < 200);
+    this.all('UPDATE users SET pin=? WHERE id=?', pin, u.id);
+    return pin;
+  }
   badge(id) { return badge(this.one('SELECT walks FROM users WHERE id=?', id)?.walks ?? 0); }
   lookup(phone) { return lookup(this.vault, phone); }
   columns(id, details) { return columns(this.vault, id, details); }
