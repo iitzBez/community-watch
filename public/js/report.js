@@ -19,7 +19,7 @@ export function openReport() {
   draft = { token: newToken(), photos: [], dropped: [], fix: lastFix(), moved: false };
   el.hidden = false; document.body.classList.add('locked');
   el.innerHTML = html`<form class="page" novalidate>
-    <header><h1>Report an incident</h1><button type="button" class="iconbtn" data-r="close" aria-label="Close">${icon('close')}</button></header>
+    <header><button type="button" class="iconbtn" data-r="close" aria-label="Back">${icon('back')}</button><h1>Report an incident</h1></header>
     <button type="button" class="sos" data-r="emergency">${icon('report')}<b>Tap for SOS</b></button>
     <p class="hint soshint">In danger? This sends ${sosGoes()}. No form to fill in.</p>
     <p class="hint">Life in danger? Call <a href="tel:10111">10111</a> (police) or <a href="tel:112">112</a> from a cellphone. Keep your distance.</p>

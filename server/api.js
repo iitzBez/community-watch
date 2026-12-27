@@ -125,7 +125,7 @@ const routes = [
     if (!first || first.length > 60 || !last || last.length > 60) throw new Fail('Enter your name and surname.');
     if (!number) throw new Fail('Enter a valid cellphone number, for example 082 123 4567.');
     if (!house || house.length > 40 || street.length < 2 || street.length > 80) throw new Fail('Enter your house number and street.');
-    goodPassword(b.password, { first, last, street });
+    goodPassword(b.password);
     if (b.consent !== true) throw new Fail('Please accept the code of conduct and privacy notice.');
     const wards = wardsIn(b.province, b.city), named = a => a.file.streets.find(s => s.name.toLowerCase() === street.toLowerCase())?.name;
     if (!wards.length) throw new Fail('Choose your province and city.');
@@ -201,7 +201,7 @@ const routes = [
   }, 'auth'],
 
   ['POST', '/api/me/password', ANY, async ({ w, u, b, request }) => {
-    goodPassword(b.password, u);
+    goodPassword(b.password);
     if (b.password === b.current) throw new Fail('Choose a password that is different from the current one.');
     await confirm(w, u, b.current, 'Your current password is wrong.');
     const pass = await w.hashPassword(b.password);

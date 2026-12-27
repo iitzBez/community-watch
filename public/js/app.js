@@ -1,4 +1,4 @@
-import { PASSWORD_HINT, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
+import { passwordRules, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, drawPeople, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
@@ -222,8 +222,7 @@ const until = p => now() < p.shiftEnds ? `until ${time(p.shiftEnds)}` : 'finishi
 function checkInFirst(starting) {
   if (S.view !== 'map' || S.duty.me || !currentBooking() || !S.section || S.choosing && !starting) return;
   S.section = null; S.choosing = false;
-  history.replaceState(here = { ...here, section: null, choosing: false }, '');
-  draw(); drawMap();
+  visited(); draw(); drawMap();
 }
 /** Joins back-to-back bookings into shifts. One that is over is left out, even before the list is loaded again. */
 function shifts() {
@@ -252,7 +251,7 @@ function draw() {
   drawNav();
   document.body.dataset.view = S.view;
   document.body.classList.toggle('duty', !!S.duty.me);
-  const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${views[S.view]()}`);
+  const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${S.view !== 'map' && backArrow()}${views[S.view]()}`);
   if (out === drawn) return drawRadio();
   const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
   const typed = $('#find')?.value, typedLog = $('#findlog')?.value;
@@ -446,7 +445,7 @@ function telegramCard() {
 /** Shown over the map while choosing a section to book, so members can see where they would walk. */
 function chooseCard(id) {
   const s = section(id);
-  return html`<section class="card"><header>${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1></header>
+  return html`<section class="card"><header>${backArrow()}${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1></header>
     <p>The highlighted streets are your walk, ${(s.length / 1000).toFixed(1)} km. Tap another number to compare.</p>
     <details><summary>Street names</summary><p>${streetNames(id)}</p></details>
     <button class="primary big" data-act="confirm">Choose this section</button><button class="quiet big" data-act="another">Back to the list</button></section>`;
@@ -460,7 +459,7 @@ function liveCard() {
     return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${who(p)}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, ${until(p)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
       <em class="${!at ? 'none' : old ? 'old' : 'live'}">${!at ? 'No location yet' : old ? ago(at.position.at) : 'Live'}</em></button></li>`;
   };
-  return html`<section class="card live"><header><h1><small>${S.area.name}</small>Live patrols</h1><button class="iconbtn" data-act="unlive" aria-label="Close">${icon('close')}</button></header>
+  return html`<section class="card live"><header>${backArrow()}<h1><small>${S.area.name}</small>Live patrols</h1></header>
     <p>${out.length ? `${plural(out.length, 'person', 'people')} on patrol in ${plural(new Set(out.map(p => p.section)).size, 'section')}.` : 'Nobody is on patrol right now. People appear here as soon as they check in.'}</p>
     ${out.length > 0 && html`<ul class="choices">${out.map(row)}</ul><button class="quiet big" data-act="liveall">Show everyone on the map</button>`}</section>`;
 }
@@ -468,7 +467,7 @@ function liveCard() {
 function sectionCard(id) {
   const s = section(id), st = S.stats[id] ?? {}, log = ui.log[id];
   if (st.mine && !log) loadLog(id);
-  return html`<section class="card"><header>${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1><button class="iconbtn" data-act="unpick" aria-label="Close">${icon('close')}</button></header>
+  return html`<section class="card"><header>${backArrow()}${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1></header>
     <p>${plural(streetsOf(id).length, 'street')}, ${(s.length / 1000).toFixed(1)} km to walk. ${plural(st.members ?? 0, 'member')}, ${st.onDuty ? `${st.onDuty} on patrol now` : 'nobody on patrol now'}. ${st.bookedHours ?? 0} of the next 24 hours booked.</p>
     <div class="row">${!S.duty.me && currentBooking()?.section === id ? html`<button class="primary" data-act="checkin">${icon('locate')} Check in</button>` : html`<button class="primary" data-act="bookhere" data-id="${id}">Book a shift</button>`}${!st.mine && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
     <details><summary>Streets and when they were last walked</summary><ul class="streets">${streetsOf(id).map(x => html`<li><span>${streetName(x)}</span><span>${S.walked[x.id] ? ago(S.walked[x.id]) : 'Not yet'}</span></li>`)}</ul></details>
@@ -526,57 +525,55 @@ const pttText = () => radio.talking ? 'Talk now' : radio.wanted ? 'Wait' : 'Hold
 const radioStatus = () => radio.talking ? 'Let go when you are done.' : radio.speaker && radio.speaker.user !== S.me.id ? `${radio.speaker.name} is talking${radio.speaker.channel === 'all' ? ' to all patrols' : ''}` : radio.wanted ? 'Opening the channel' : 'The channel is quiet.';
 
 // ================================================================ back button
-// Every screen gets a browser history entry, so the phone's Back button and swipe step through them.
-let chosen = null; // the section picked in the list, applied on the way back to Shifts
-let here = null, leaving = false, guarded = !!history.state?.guarded, quitting = null;
-const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: false, choosing: !!S.choosing, live: !!S.live, guarded });
-const key = p => p.report ? 'report' : p.choosing ? 'choosing' : p.live ? 'live' : p.view === 'map' ? `map ${p.section}` : p.view;
-/** Call after changing screen. A new screen becomes a step to go back from; the same screen is only updated. */
-function visited(p = place()) {
-  if (quitting) { stopQuitting(); history.pushState(here, ''); }
-  if (here && key(p) !== key(here)) { history.replaceState(here, ''); history.pushState(p = { ...p, from: key(here) }, ''); } else history.replaceState(p = { ...p, from: here?.from ?? history.state?.from }, '');
-  here = p;
+// Back goes to the map from everywhere, and on the map it asks before quitting. So there is one step in the browser's
+// history for the app, whatever is on the screen, and one spare step under it where Back arrives.
+let here = null, guarded = !!history.state?.guarded, quitting = null, moving = false;
+const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: !$('#report').hidden, choosing: !!S.choosing, live: !!S.live, guarded });
+const backArrow = () => html`<button class="iconbtn back" data-act="back" aria-label="Back to the map">${icon('back')}</button>`;
+/** Call after changing screen, so that a reload stays there. */
+function visited(p) {
+  if (history.state?.quit && !quitting && !moving) guarded = false; // the spare step itself is on the screen, after going back while signed out
+  here = p ?? place();
+  if (quitting) { stopQuitting(); forth(); }
+  if (!moving) history.replaceState(here, '');
 }
-function openOverReport(open) { if (!here.report) { here.scroll = view.scrollTop; visited({ ...place(), report: true }); } return open(); }
-// One spare step under the first screen gives Back a place to stop and ask before quitting.
-// Added on the first touch, because browsers skip steps that a page adds by itself.
+/** From the spare step back to the app's own step. */
+function forth() { moving = true; history.forward(); }
+const atHome = () => S.view === 'map' && !S.choosing && !S.live && (!S.section || S.section === S.duty.me?.section);
+function home() {
+  S.view = 'map'; S.section = null; S.choosing = S.live = false; view.scrollTop = 0;
+  load('map'); drawMap(); visited();
+}
+function openOverReport(open) { if (!here.report) visited({ ...place(), report: true }); return open(); }
+async function leaveReport() {
+  if (reportStarted() && !await ask({ title: 'Discard this report?', text: 'What you filled in is lost.', ok: 'Discard', cancel: 'Keep writing', danger: true })) return;
+  closeReport(); visited(); draw();
+}
+onReportClose(leaveReport);
+// The spare step is added on the first touch, because browsers skip steps that a page adds by itself.
 document.addEventListener('pointerup', () => {
   if (!joined || guarded) return;
   guarded = true; history.replaceState({ quit: true }, ''); history.pushState(here = { ...here, guarded }, '');
 }, true);
 function stopQuitting() { clearTimeout(quitting.timer); quitting.note.remove(); quitting = null; }
-onReportClose(() => { leaving = true; history.back(); });
-addEventListener('popstate', async e => {
-  if (!joined) return gateBack(e.state?.gate);
-  const p = { view: 'map', section: null, ...e.state }, stay = () => history.pushState(here, '');
-  if (pocketOpen()) return stay();
-  if (ui.radio && !here.report && !issueOpen() && !$('#dialog').open) { stay(); ui.radio = false; return drawRadio(); }
-  if (issueOpen() && !$('#dialog').open) { stay(); return closeIssue(); }
-  if ($('#install').open) { stay(); return $('#install').close(); }
-  if ($('#dialog').open) { stay(); return $('#dialog').close(''); }
-  if (quitting) return stopQuitting();
-  if (e.state?.quit) {
-    quitting = { note: toast(`Press back again to quit.${S.duty.me ? ' Your patrol stops sharing your location.' : ''}`), timer: setTimeout(() => history.forward(), 2500) };
+addEventListener('popstate', e => {
+  if (!joined) { moving = false; return gateBack(e.state?.gate); }
+  if (moving) { moving = false; return history.replaceState(here, ''); }
+  if (quitting) { stopQuitting(); if (!e.state?.guarded) guarded = false; return; }
+  if (!guarded) return home();
+  if (!e.state?.quit) return history.back(); // a step left by an older version
+  const open = ['#dialog', '#install', '#notify'].map(x => $(x)).find(d => d.open);
+  if (!pocketOpen() && !open && !issueOpen() && !ui.radio && !here.report && atHome()) {
+    quitting = { note: toast(`Press back again to quit.${S.duty.me ? ' Your patrol stops sharing your location.' : ''}`), timer: setTimeout(() => { stopQuitting(); forth(); }, 2500) };
     return;
   }
-  if (here.report && !leaving && reportStarted()) {
-    stay();
-    if (await ask({ title: 'Discard this report?', text: 'What you filled in is lost.', ok: 'Discard', cancel: 'Keep writing', danger: true })) { leaving = true; history.back(); }
-    return;
-  }
-  leaving = false;
-  const wasReport = here.report;
-  if (wasReport) closeReport();
-  if (chosen && p.view === 'shifts') { p.shift = chosen; p.section = null; history.replaceState(p, ''); }
-  chosen = null;
-  if (p.report) { p.report = false; history.replaceState(p, ''); } // going forward to a report that is already closed
-  here = p;
-  if (wasReport && key(p) === key(place())) return draw();
-  S.view = views[p.view] ? p.view : 'map'; S.section = p.section; S.choosing = p.choosing; S.live = !!p.live && S.me.coordinator; if (p.shift) ui.section = p.shift; if (p.date) ui.date = p.date;
-  load(S.view);
-  drawMap();
-  if (p.view === 'map') { refreshSize(); if (p.section) zoomTo(p.section); else if (S.live) zoomLive(); }
-  view.scrollTop = p.scroll ?? 0;
+  forth();
+  if (pocketOpen()) return;
+  if (open) return open.close('');
+  if (issueOpen()) return closeIssue();
+  if (here.report) return leaveReport();
+  if (ui.radio) { ui.radio = false; return drawRadio(); }
+  home();
 });
 
 // ================================================================ actions
@@ -590,7 +587,6 @@ function load(v) {
 /** After a tap on the notification about someone without the GPS check: the members page opens at that group, once the list is new. */
 function showAway() { ui.away = true; ui.members = null; }
 function go(v) {
-  here.scroll = view.scrollTop;
   if (S.choosing) { S.choosing = false; S.section = null; drawMap(); }
   S.live = false; S.view = v; view.scrollTop = 0;
   if (v === 'shifts') ui.section = S.section ?? ui.section;
@@ -611,7 +607,6 @@ view.addEventListener('toggle', e => {
 }, true);
 function pickSection(id) {
   if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
-  here.scroll = view.scrollTop;
   S.live = false; S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id);
   visited();
 }
@@ -621,9 +616,8 @@ const actions = {
   report: () => openOverReport(openReport),
   sos: () => openOverReport(sos),
   pick: b => pickSection(b.dataset.id),
-  unpick: () => ['map null', 'live'].includes(here.from) ? history.back() : pickSection(null),
-  live: () => { here.scroll = view.scrollTop; S.live = true; S.section = null; S.view = 'map'; view.scrollTop = 0; draw(); refreshSize(); drawMap(); zoomLive(); visited(); loadDuty(); },
-  unlive: () => here.from === 'map null' || here.from === 'profile' ? history.back() : pickSection(null),
+  back: () => home(),
+  live: () => { S.live = true; S.section = null; S.view = 'map'; view.scrollTop = 0; draw(); refreshSize(); drawMap(); zoomLive(); visited(); loadDuty(); },
   liveall: () => zoomLive(),
   follow: b => { const p = S.duty.positions.find(p => p.user === b.dataset.id); if (p) centreOn(p.position); else zoomTo(S.duty.people.find(p => p.user === b.dataset.id)?.section); },
   bookhere: b => { S.section = b.dataset.id; go('shifts'); },
@@ -634,9 +628,9 @@ const actions = {
     await api(`/sections/${s.id}/leave`, {}); await loadBookings();
   },
   // From the list to the map, and from there back to Shifts with the section filled in.
-  choose: b => { S.choosing = true; pickSection(b.dataset.id); refreshSize(); zoomTo(S.section); },
-  confirm: () => { chosen = S.section; if (here.from === 'sections') history.go(-2); else { ui.section = chosen; chosen = null; go('shifts'); } },
-  another: () => history.back(),
+  choose: b => { ui.listAt = view.scrollTop; S.choosing = true; pickSection(b.dataset.id); refreshSize(); zoomTo(S.section); },
+  confirm: () => { ui.section = S.section; S.section = null; go('shifts'); },
+  another: () => { go('sections'); view.scrollTop = ui.listAt ?? 0; },
   day: async b => { ui.date = b.dataset.date; ui.slots = null; ui.picked.clear(); visited(); draw(); await loadSlots(); draw(); },
   slot: b => { const t = +b.dataset.start; ui.picked.has(t) ? ui.picked.delete(t) : ui.picked.add(t); draw(); },
   book: async () => {
@@ -680,7 +674,7 @@ const actions = {
   unremind: async () => { await turnOff(); draw(); toast(S.me.coordinator ? 'This phone no longer tells you about new members and shifts.' : 'This phone no longer reminds you of shifts.'); },
   install: () => showInstall(),
   password: async () => {
-    const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password' }], body: html`<p class="hint">${PASSWORD_HINT}</p>`, check: () => { checkPassword($('#dialog [name=password]').value); } });
+    const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password' }], body: passwordRules(), check: () => { checkPassword($('#dialog [name=password]').value); } });
     if (r) { await api('/me/password', r); await checkReminders(true); toast('Password changed. Other devices were signed out.'); }
   },
   others: async () => {

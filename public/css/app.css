@@ -4,9 +4,9 @@
   color-scheme: light;
   --bg: #f5f3fa; --panel: #fff; --ink: #1e1930; --soft: #615a78; --line: #cbc4dc; --fill: #ebe7f4;
   --brand: #5b3ba6; --on-brand: #fff; --lime: #d3f03a; --on-lime: #1b2004; --red: #c8202f; --amber: #8a5200;
-  --r: 10px; --nav: 52px; --shadow: 0 6px 24px #1e193029;
+  --ok: #17803a; --r: 10px; --nav: 52px; --shadow: 0 6px 24px #1e193029;
 }
-[data-theme=dark] { color-scheme: dark; --bg: #15121f; --panel: #1f1b2d; --ink: #efecf8; --soft: #aaa3c2; --line: #4b4269; --fill: #2b2540; --brand: #b79bf5; --on-brand: #1c1035; --red: #d93343; --amber: #f3b661; --shadow: 0 6px 24px #0008; }
+[data-theme=dark] { color-scheme: dark; --bg: #15121f; --panel: #1f1b2d; --ink: #efecf8; --soft: #aaa3c2; --line: #4b4269; --fill: #2b2540; --brand: #b79bf5; --on-brand: #1c1035; --red: #d93343; --ok: #5fd38a; --amber: #f3b661; --shadow: 0 6px 24px #0008; }
 [data-theme=dark] .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.85) contrast(.85) saturate(.5); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -69,6 +69,13 @@ details li { margin-bottom: 6px; }
 .gate details ul { list-style: disc; padding-left: 20px; font-size: .95rem; }
 
 /* ---- full-screen pages: sign-up, report */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* What a new password needs, ticked off while typing. */
+.rules { margin: -4px 0 14px; font-size: .92rem; color: var(--soft); } .rules p { margin: 0 0 4px; } .rules ul { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; margin: 0; padding: 0; list-style: none; } .rules li { position: relative; display: flex; align-items: center; gap: 7px; } .rules li:last-child { grid-column: 1 / -1; }
+.rules i { display: grid; place-items: center; width: 18px; height: 18px; flex: none; border: 1.5px solid var(--line); border-radius: 50%; } .rules svg { width: 13px; height: 13px; stroke-width: 3.5; color: var(--panel); visibility: hidden; }
+.rules .met { color: var(--ok); font-weight: 650; } .rules .met i { background: var(--ok); border-color: var(--ok); } .rules .met svg { visibility: visible; }
+.gatetop { display: flex; align-items: flex-start; gap: 12px; }
+#view > .back { float: left; margin: 0 12px 0 0; } #view > .back + h1 { padding-top: 7px; }
 .page { width: 100%; max-width: 520px; margin: 0 auto; padding: 14px 16px calc(20px + env(safe-area-inset-bottom)); }
 .page > header, .card > header { display: flex; align-items: center; gap: 10px; }
 .page > header h1, .card > header h1 { flex: 1; margin: 0; }

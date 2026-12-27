@@ -1,5 +1,5 @@
 // Everything before membership is active: sign in, sign up, GPS check, waiting for approval.
-import { PASSWORD_HINT, S, $, html, icon, api, ask, busy, store, toast, cityOf } from './core.js';
+import { passwordRules, S, $, html, icon, api, ask, busy, store, toast, cityOf } from './core.js';
 import { getFix } from './geo.js';
 import { showInstall } from './install.js';
 import { checkReminders, offerReminders, pause, turnOn } from './reminders.js';
@@ -43,7 +43,7 @@ const redraw = () => { gate(done); scrollTo(0, 0); };
 const brand = () => html`<div class="brand"><svg class="eye" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="12" fill="#4b2e91"/><g class="lid"><path d="M6 24C18 9 30 9 42 24C30 39 18 39 6 24Z" fill="#d3f03a"/><g class="iris"><circle cx="24" cy="24" r="7.6" fill="#2a1659"/><circle cx="26.6" cy="21.4" r="2.3" fill="#fff"/></g></g></svg><div><b>Watch It</b><span>${!S.me ? 'Community watch' : S.me.status === 'unverified' ? cityOf(S.area) : `${S.area.name}, ${cityOf(S.area)}`}</span></div></div>`;
 
 /** A password box with an eye that shows what was typed. */
-const secret = (label, name, autocomplete, hint) => html`<label>${label}<span class="secret"><input name="${name}" type="password" aria-label="${label}" autocomplete="${autocomplete}" autocapitalize="none" autocorrect="off" spellcheck="false" ${hint && html`aria-describedby="${name}-hint"`} required><button type="button" data-gate="eye" aria-label="Show password" aria-pressed="false">${icon('eye')}</button></span>${hint && html`<small id="${name}-hint">${PASSWORD_HINT}</small>`}</label>`;
+const secret = (label, name, autocomplete, hint) => html`<label>${label}<span class="secret"><input name="${name}" type="password" aria-label="${label}" autocomplete="${autocomplete}" autocapitalize="none" autocorrect="off" spellcheck="false" ${hint && html`aria-describedby="${name}-hint"`} required><button type="button" data-gate="eye" aria-label="Show password" aria-pressed="false">${icon('eye')}</button></span></label>${hint && passwordRules(`${name}-hint`)}`;
 function reveal(b, show) { b.previousElementSibling.type = show ? 'text' : 'password'; b.setAttribute('aria-pressed', show); b.innerHTML = icon(show ? 'uneye' : 'eye'); }
 
 const signIn = () => html`${brand()}<h1>Sign in</h1><form data-form="login">
@@ -59,7 +59,7 @@ const cities = province => S.config.areas.filter(a => a.province === province).m
 async function loadStreets() {
   setStreets(await api('/streets').catch(() => []));
 }
-const signUp = () => html`${brand()}<h1>Register</h1><p>For people who live in the area. After this you do a quick location check at home. Not at home now? A coordinator can approve you without it.</p><form data-form="signup">
+const signUp = () => html`<div class="gatetop"><button class="iconbtn" data-gate="signin" aria-label="Back">${icon('back')}</button>${brand()}</div><h1>Register</h1><p>For people who live in the area. After this you do a quick location check at home. Not at home now? A coordinator can approve you without it.</p><form data-form="signup">
   ${streetField()}
   <div class="two"><label>Province<select name="province" required>${options(S.config.areas.map(a => a.province))}</select></label><label>City<select name="city" required>${options(new Set(S.config.areas.map(a => a.province)).size === 1 ? S.config.areas.map(a => a.city) : [])}</select></label></div>
   <div class="two"><label>Name<input name="first" autocomplete="given-name" maxlength="60" required></label><label>Surname<input name="last" autocomplete="family-name" maxlength="60" required></label></div>

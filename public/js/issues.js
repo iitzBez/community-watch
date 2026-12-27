@@ -35,7 +35,7 @@ export function openIssue(old, saved) {
   draft = { id: old?.id ?? newToken(), edit: !!old, photos: (old?.photos ?? []).map(id => ({ id, url: src(id) })) }; done = saved;
   el.hidden = false; document.body.classList.add('locked'); el.scrollTop = 0;
   el.innerHTML = html`<form class="page" novalidate>
-    <header><h1>${old ? 'Change known issue' : 'Add a known issue'}</h1><button type="button" class="iconbtn" data-i="close" aria-label="Close">${icon('close')}</button></header>
+    <header><button type="button" class="iconbtn" data-i="close" aria-label="Back">${icon('back')}</button><h1>${old ? 'Change known issue' : 'Add a known issue'}</h1></header>
     <p class="hint">All members of ${S.area.name} see this. Write only what is known, and do not call anyone guilty. Fields you leave empty are not shown.</p>
     <fieldset class="types three"><legend>What is it about?</legend>${Object.entries(KINDS).map(([k, v]) => html`<label><input type="radio" name="kind" value="${k}" ${i.kind === k ? 'checked' : ''}><span>${v}</span></label>`)}</fieldset>
     ${input('title', 'Short title', 80, 'For example: White bakkie casing houses')}

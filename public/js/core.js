@@ -72,7 +72,7 @@ const paths = {
   incidents: '<path d="M5 21V4M5 4.5c5-3 8 3 14 0v9c-6 3-9-3-14 0"/>',
   phone: '<path d="M5 3.5h4l2 5-2.5 1.8a12 12 0 0 0 5.2 5.2L15.500 13l5 2v4a2 2 0 0 1-2.200 2A17 17 0 0 1 3 5.700 2 2 0 0 1 5 3.500Z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.500 4-6.500 8-6.500s7.200 2 8 6.500"/>',
-  radio: '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9.5 8V2.5M10 12h4M10 15h4"/>', close: '<path d="M5 5l14 14M19 5 5 19"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
+  radio: '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9.5 8V2.5M10 12h4M10 15h4"/>', close: '<path d="M5 5l14 14M19 5 5 19"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
   mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
   locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
   lock: '<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',
@@ -130,10 +130,15 @@ export function ask({ title, text, fields = [], body, check, ok = 'OK', danger =
   });
 }
 
-export const PASSWORD_HINT = 'At least 8 characters, with 1 uppercase letter, 1 lowercase letter, 1 number and 1 special character, such as ! or #.';
-/** The same list as in server/util.js, which has the last word. */
+/** What a new password must have: the test, the words in an error, the words in the list. server/util.js has the same rules and the last word. */
+const PASSWORD_RULES = [[/^.{8,}$/su, '8 characters', '8 characters or more'], [/\p{Lu}/u, '1 capital letter', 'Capital letter'], [/\p{Ll}/u, '1 small letter', 'Small letter'], [/\p{N}/u, '1 number', 'Number'], [/[^\p{L}\p{N}\s]/u, '1 special character', 'Special character, such as ! or #']];
+/** The list under a new password. Each line gets a green tick as soon as what is typed has it. */
+export const passwordRules = id => html`<div class="rules" ${id && html`id="${id}"`}><p>Your password needs:</p><ul>${PASSWORD_RULES.map(r => html`<li><i>${icon('check')}</i>${r[2]}<span class="sr"></span></li>`)}</ul></div>`;
+document.addEventListener('input', e => {
+  if (e.target.name === 'password') e.target.form?.querySelectorAll('.rules li').forEach((li, i) => { const met = PASSWORD_RULES[i][0].test(e.target.value); li.classList.toggle('met', met); $('.sr', li).textContent = met ? ', done' : ''; });
+});
 export function checkPassword(p) {
-  const missing = [[/^.{8,}$/su, '8 characters'], [/\p{Lu}/u, '1 uppercase letter'], [/\p{Ll}/u, '1 lowercase letter'], [/\p{N}/u, '1 number'], [/[^\p{L}\p{N}\s]/u, '1 special character']].filter(([rule]) => !rule.test(p));
+  const missing = PASSWORD_RULES.filter(([rule]) => !rule.test(p));
   if (missing.length) throw new Error(`Your password still needs at least ${missing.map(m => m[1]).join(', ')}.`);
 }
 
