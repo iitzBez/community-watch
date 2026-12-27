@@ -13,7 +13,7 @@ import { issueCard, issueOpen, openIssue, closeIssue } from './issues.js';
 import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
-const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, leaders: null, leadersOpen: true, issues: null, issuesOpen: true, tab: 'pending', telegram: null, link: null };
+const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, leaders: null, leadersOpen: false, issues: null, issuesOpen: false, tab: 'pending', telegram: null, link: null };
 const view = $('#view');
 
 // ================================================================ start-up
@@ -36,7 +36,7 @@ export async function enter() {
   const active = S.me?.status === 'active' && !S.me.mustChange;
   $('#gate').hidden = active; $('#shell').hidden = !active;
   if (!active) {
-    leave();
+    leave(); under = [];
     if (history.state?.view) history.replaceState({ guarded }, ''); // whoever signs in next starts on the map, not on the screen used before signing out
     return gate(async me => { S.me = me; store.set('me', me); await enter(); });
   }
@@ -44,11 +44,11 @@ export async function enter() {
   if (joined) return draw();
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
-  if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; }
+  if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; under = old.up ?? []; }
   if (['#approvals', '#away'].includes(location.hash)) {
     if (location.hash === '#away') showAway(); // opened with a tap on the notification about a new member
     history.replaceState(history.state, '', '/');
-    if (S.me.coordinator) { S.view = 'coordinator'; S.section = null; S.choosing = false; }
+    if (S.me.coordinator) { S.view = 'coordinator'; S.section = null; S.choosing = false; under = [PROFILE]; }
   }
   visited(); if (S.view !== 'map') load(S.view);
   draw();
@@ -221,7 +221,7 @@ const until = p => now() < p.shiftEnds ? `until ${time(p.shiftEnds)}` : 'finishi
 /** On opening the app when it is time to check in, the map shows the check-in card, not a section that was looked at earlier. */
 function checkInFirst(starting) {
   if (S.view !== 'map' || S.duty.me || !currentBooking() || !S.section || S.choosing && !starting) return;
-  S.section = null; S.choosing = false;
+  S.section = null; S.choosing = false; under = [];
   visited(); draw(); drawMap();
 }
 /** Joins back-to-back bookings into shifts. One that is over is left out, even before the list is loaded again. */
@@ -338,7 +338,7 @@ const views = {
     const l = ui.leaders, k = ui.issues;
     const row = (p, i) => html`<li class="${p.me ? 'me' : ''}"><b class="rank">${i + 1}</b><span class="slot">${foil(p.badge)}</span><div><b>${p.name}${p.me && ' (you)'}</b><small>${p.ward}</small></div><b class="count">${p.patrols}</b></li>`;
     return html`<h1>Community</h1>
-      <details class="person fold" id="issues" ${ui.issuesOpen && 'open'}><summary><h2>Known issues${k?.length > 0 && ` (${k.length})`}</h2></summary>
+      <details class="person fold" id="issues" ${ui.issuesOpen && 'open'}><summary><h2>Known issues${k?.length > 0 && ` (${k.length})`}</h2>${newIssues() > 0 && html`<b class="new">${newIssues()} new</b>`}</summary>
         ${S.me.coordinator && html`<button class="primary big" data-act="addissue">Add a known issue</button>`}
         ${!k ? html`<p>Loading</p>` : k.failed ? html`<p>The known issues could not be loaded. Check your connection and open this screen again.</p>` : k.length ? html`
           <p>Do not approach or follow anyone. Call <a href="tel:10111">10111</a>, then use Report.</p>${k.map(issueCard)}` : html`<p>There are no known issues in ${S.area.name} right now.</p>`}</details>
@@ -525,24 +525,46 @@ const pttText = () => radio.talking ? 'Talk now' : radio.wanted ? 'Wait' : 'Hold
 const radioStatus = () => radio.talking ? 'Let go when you are done.' : radio.speaker && radio.speaker.user !== S.me.id ? `${radio.speaker.name} is talking${radio.speaker.channel === 'all' ? ' to all patrols' : ''}` : radio.wanted ? 'Opening the channel' : 'The channel is quiet.';
 
 // ================================================================ back button
-// Back goes to the map from everywhere, and on the map it asks before quitting. So there is one step in the browser's
-// history for the app, whatever is on the screen, and one spare step under it where Back arrives.
+// Back goes one screen up: from a tab to the map, from a screen opened inside another one to that one. On the map it asks
+// before quitting. The app keeps the screens underneath itself (`under`), so there is one step in the browser's history for
+// the app, whatever is on the screen, and one spare step under it where Back arrives.
+let under = [];
+const PROFILE = { view: 'profile' };
 let here = null, guarded = !!history.state?.guarded, quitting = null, moving = false;
-const place = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, report: !$('#report').hidden, choosing: !!S.choosing, live: !!S.live, guarded });
-const backArrow = () => html`<button class="iconbtn back" data-act="back" aria-label="Back to the map">${icon('back')}</button>`;
+const spot = () => ({ view: S.view, section: S.section ?? null, shift: ui.section, date: ui.date, choosing: !!S.choosing, live: !!S.live });
+const place = () => ({ ...spot(), up: under, report: !$('#report').hidden, guarded });
+const sameScreen = (a, b) => a.view === b.view && (a.view !== 'map' || a.section === b.section && a.choosing === b.choosing && a.live === b.live);
+const backArrow = () => html`<button class="iconbtn back" data-act="back" aria-label="Back">${icon('back')}</button>`;
 /** Call after changing screen, so that a reload stays there. */
 function visited(p) {
   if (history.state?.quit && !quitting && !moving) guarded = false; // the spare step itself is on the screen, after going back while signed out
+  const again = under.findIndex(u => sameScreen(u, spot()));
+  if (again >= 0) under = under.slice(0, again); // opened once more from a screen above it: no going round in circles
   here = p ?? place();
   if (quitting) { stopQuitting(); forth(); }
   if (!moving) history.replaceState(here, '');
 }
 /** From the spare step back to the app's own step. */
 function forth() { moving = true; history.forward(); }
-const atHome = () => S.view === 'map' && !S.choosing && !S.live && (!S.section || S.section === S.duty.me?.section);
+const atHome = () => !under.length && S.view === 'map' && !S.choosing && !S.live && (!S.section || S.section === S.duty.me?.section);
 function home() {
+  under = [];
   S.view = 'map'; S.section = null; S.choosing = S.live = false; view.scrollTop = 0;
   load('map'); drawMap(); visited();
+}
+/** Call before opening a screen from inside another one: Back returns to the one that is open now. */
+function step() { if (!atHome()) under = [...under, { ...spot(), scroll: view.scrollTop }]; }
+function stepBack() {
+  const p = under.at(-1);
+  if (!p || (p.live || p.view === 'coordinator') && !S.me.coordinator) return home();
+  under = under.slice(0, -1);
+  S.view = p.view; S.section = p.section ?? null; S.choosing = !!p.choosing; S.live = !!p.live;
+  if (p.shift) ui.section = p.shift;
+  if (p.date) ui.date = p.date;
+  load(S.view); drawMap();
+  if (S.view === 'map') { if (S.section) zoomTo(S.section); else if (S.live) zoomLive(); }
+  view.scrollTop = p.scroll ?? 0;
+  visited();
 }
 function openOverReport(open) { if (!here.report) visited({ ...place(), report: true }); return open(); }
 async function leaveReport() {
@@ -560,7 +582,7 @@ addEventListener('popstate', e => {
   if (!joined) { moving = false; return gateBack(e.state?.gate); }
   if (moving) { moving = false; return history.replaceState(here, ''); }
   if (quitting) { stopQuitting(); if (!e.state?.guarded) guarded = false; return; }
-  if (!guarded) return home();
+  if (!guarded) return stepBack();
   if (!e.state?.quit) return history.back(); // a step left by an older version
   const open = ['#dialog', '#install', '#notify'].map(x => $(x)).find(d => d.open);
   if (!pocketOpen() && !open && !issueOpen() && !ui.radio && !here.report && atHome()) {
@@ -573,7 +595,7 @@ addEventListener('popstate', e => {
   if (issueOpen()) return closeIssue();
   if (here.report) return leaveReport();
   if (ui.radio) { ui.radio = false; return drawRadio(); }
-  home();
+  stepBack();
 });
 
 // ================================================================ actions
@@ -600,13 +622,14 @@ const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history
 // Fetched when a member's row is opened. Drawing the page again also fires this, so what is already here is not fetched twice.
 view.addEventListener('toggle', e => {
   if (e.target.id === 'leaders') ui.leadersOpen = e.target.open;
-  if (e.target.id === 'issues') { ui.issuesOpen = e.target.open; drawNav(); }
+  if (e.target.id === 'issues') { ui.issuesOpen = e.target.open; if (e.target.open) e.target.querySelector('.new')?.remove(); drawNav(); }
   const id = /^m-(.+)/.exec(e.target.id)?.[1];
   if (!id) return;
   if (!e.target.open) { if (ui.history[id]?.failed) delete ui.history[id]; } else if (!ui.history[id]) loadHistory(id);
 }, true);
 function pickSection(id) {
   if (S.choosing && !id) return; // a tap beside the streets keeps the section being looked at
+  if (!id) { if (S.section || S.live) under = []; } else if (!S.choosing && (S.view !== 'map' || S.live || !S.section)) step();
   S.live = false; S.section = id; if (id) delete ui.log[id]; S.view = 'map'; view.scrollTop = 0; draw(); drawMap(); if (id) zoomTo(id);
   visited();
 }
@@ -616,11 +639,11 @@ const actions = {
   report: () => openOverReport(openReport),
   sos: () => openOverReport(sos),
   pick: b => pickSection(b.dataset.id),
-  back: () => home(),
-  live: () => { S.live = true; S.section = null; S.view = 'map'; view.scrollTop = 0; draw(); refreshSize(); drawMap(); zoomLive(); visited(); loadDuty(); },
+  back: () => stepBack(),
+  live: () => { step(); S.live = true; S.section = null; S.view = 'map'; view.scrollTop = 0; draw(); refreshSize(); drawMap(); zoomLive(); visited(); loadDuty(); },
   liveall: () => zoomLive(),
   follow: b => { const p = S.duty.positions.find(p => p.user === b.dataset.id); if (p) centreOn(p.position); else zoomTo(S.duty.people.find(p => p.user === b.dataset.id)?.section); },
-  bookhere: b => { S.section = b.dataset.id; go('shifts'); },
+  bookhere: b => { step(); S.section = b.dataset.id; go('shifts'); },
   join: async b => { await api(`/sections/${b.dataset.id}/join`, {}); await loadStats(); draw(); drawMap(); toast(`You joined ${section(b.dataset.id).name}.`); },
   leave: async b => {
     const s = section(b.dataset.id);
@@ -628,9 +651,9 @@ const actions = {
     await api(`/sections/${s.id}/leave`, {}); await loadBookings();
   },
   // From the list to the map, and from there back to Shifts with the section filled in.
-  choose: b => { ui.listAt = view.scrollTop; S.choosing = true; pickSection(b.dataset.id); refreshSize(); zoomTo(S.section); },
+  choose: b => { step(); S.choosing = true; pickSection(b.dataset.id); refreshSize(); zoomTo(S.section); },
   confirm: () => { ui.section = S.section; S.section = null; go('shifts'); },
-  another: () => { go('sections'); view.scrollTop = ui.listAt ?? 0; },
+  another: () => stepBack(),
   day: async b => { ui.date = b.dataset.date; ui.slots = null; ui.picked.clear(); visited(); draw(); await loadSlots(); draw(); },
   slot: b => { const t = +b.dataset.start; ui.picked.has(t) ? ui.picked.delete(t) : ui.picked.add(t); draw(); },
   book: async () => {
@@ -646,7 +669,7 @@ const actions = {
     b.textContent = 'Finding your location';
     try { const f = await getFix(); await api('/duty/checkin', { lat: f.lat, lon: f.lon, accuracy: f.accuracy }); }
     catch (e) { drawn = ''; draw(); throw e; }
-    S.section = null; S.view = 'map'; visited(); await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section and the coordinators can now see where you are.');
+    S.section = null; S.view = 'map'; under = []; visited(); await loadDuty(); zoomTo(S.duty.me?.section); toast('Checked in. Your section and the coordinators can now see where you are.');
   },
   pocket: () => { unlock(); if (!wakeLock || wakeLock.released) keepScreenOn(); openPocket(() => !!wakeLock && !wakeLock.released); },
   end: async () => {
@@ -665,7 +688,7 @@ const actions = {
   },
   filter: b => { ui.filter = b.dataset.id; draw(); },
   look: b => { window.look.set(b.dataset.id); draw(); },
-  show: b => { const i = S.incidents.find(i => i.token === b.dataset.id); S.section = null; go('map'); drawMap(); flyTo(i.lat, i.lon); },
+  show: b => { const i = S.incidents.find(i => i.token === b.dataset.id); step(); S.section = null; go('map'); drawMap(); flyTo(i.lat, i.lon); },
   close: async b => {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }
@@ -735,7 +758,7 @@ function clearAndReload() { ['me', 'outbox'].forEach(k => store.set(k, null)); l
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act],[data-go]');
   if (!b || b.disabled) return;
-  if (b.dataset.go) { if (b.dataset.go === 'map' && S.view === 'map') S.section = null; return go(b.dataset.go), drawMap(); }
+  if (b.dataset.go) { if (b.closest('#nav')) under = []; else step(); if (b.dataset.go === 'map' && S.view === 'map') S.section = null; return go(b.dataset.go), drawMap(); }
   const run = actions[b.dataset.act];
   if (run) busy(b, () => run(b));
 });
@@ -780,7 +803,7 @@ function drawTestBar() {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { S.section = null; go('map'); drawMap(); } // a tap on a reminder
-    if (['approval', 'away'].includes(e.data) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (e.data === 'away') showAway(); go('coordinator'); } });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { under = []; S.section = null; go('map'); drawMap(); } // a tap on a reminder
+    if (['approval', 'away'].includes(e.data) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (e.data === 'away') showAway(); under = [PROFILE]; go('coordinator'); } });
 }
 boot();

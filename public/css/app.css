@@ -124,6 +124,8 @@ body[data-view=map] #view { top: auto; max-height: 55%; background: none; paddin
 #nav [aria-current] { color: var(--brand); }
 #nav .report { background: var(--red); color: #fff; border-radius: 13px; margin: -8px 6px 4px; box-shadow: var(--shadow); font-weight: 800; }
 .dot { position: absolute; top: 3px; left: calc(50% + 6px); min-width: 16px; height: 16px; padding: 1px 4px 0; border-radius: 8px; background: var(--red); color: #fff; font: 750 .72rem/16px Overpass, sans-serif; }
+.new { padding: 2px 8px 0; margin-left: 8px; border-radius: 10px; background: var(--red); color: #fff; font: 750 .8rem/18px Overpass, sans-serif; }
+[open] > summary > .new { display: none; }
 .dot.live { background: #58a700; min-width: 12px; height: 12px; padding: 0; }
 .account { position: fixed; top: calc(10px + env(safe-area-inset-top)); left: 10px; background: var(--panel); box-shadow: var(--shadow); }
 #testbar:not([hidden]) ~ #shell .account { top: 56px; }
