@@ -47,6 +47,7 @@ export async function enter() {
   }
   $('#gate').innerHTML = '';
   if (joined) return draw();
+  if (/^#(approvals|away)$/.test(location.hash)) looking.set(null); else await reopenWard(); // those notifications are about their own ward
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; under = old.up ?? []; }
@@ -75,6 +76,7 @@ function openWard(area) {
   if (S.area === area) return;
   S.area = area;
   if (!joined) return;
+  looking.set(visiting() ? { user: S.me.id, ward: area.id } : null);
   under = S.view === 'coordinator' ? [PROFILE] : [];
   S.section = null; S.choosing = S.live = false;
   S.incidents = []; S.stats = {}; S.walked = {}; S.duty = { ...S.duty, people: [], positions: [] };
@@ -82,6 +84,18 @@ function openWard(area) {
   view.scrollTop = 0;
   showArea(); hub?.send('View', S.area.id).catch(() => {});
   ui.fit = true; load(S.view); visited(); refreshAll();
+}
+/** The other ward a coordinator has on the screen. It survives a refresh, but not closing the app. */
+const looking = {
+  get() { try { return JSON.parse(sessionStorage.getItem('ward')); } catch { return null; } },
+  set(v) { try { v ? sessionStorage.setItem('ward', JSON.stringify(v)) : sessionStorage.removeItem('ward'); } catch { /* blocked: a refresh then opens their own ward */ } }
+};
+async function reopenWard() {
+  const was = looking.get();
+  if (!was || visiting()) return;
+  if (was.user !== S.me.id || !S.me.coordinator || was.ward === S.home.id || !S.config.areas.some(a => a.id === was.ward)) return looking.set(null);
+  const area = await api(`/areas/${was.ward}`).catch(() => null);
+  if (area) openWard(area); else toast(`No connection. You are back in ${S.home.name}.`, 'bad');
 }
 const goHome = () => { if (visiting()) openWard(S.home); };
 async function showWard(id) {
@@ -150,6 +164,7 @@ async function connect() {
   // Several failed tries may mean this phone was signed out elsewhere, for example after a password change.
   hub.onrefused = () => api('/me').catch(e => { if (e.status === 401) { store.set('me', null); location.reload(); } });
   online(await hub.start());
+  if (visiting()) hub.send('View', S.area.id).catch(() => {});
 }
 
 // ================================================================ loading
