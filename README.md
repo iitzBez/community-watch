@@ -18,7 +18,7 @@ A push to `main` on GitHub goes live by itself once Cloudflare is connected. To 
 3. In the same place add a **Secret** called `DATA_KEY` (see below).
 4. Open the site, sign up, and press "I have a coordinator setup code". That makes you the first coordinator. The code stops working once there is a coordinator.
 
-Everyone after that signs up, passes the GPS check at home, and waits for a coordinator to approve them.
+Everyone after that signs up, passes the GPS check at home, and waits for a coordinator to approve them. A coordinator can also approve someone who has not done the GPS check, for example because they are on holiday.
 
 ## The encryption key (`DATA_KEY`)
 
@@ -48,7 +48,7 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 
 | Setting | Meaning |
 | --- | --- |
-| `REQUIRE_APPROVAL` | A coordinator must approve members after the GPS check. |
+| `REQUIRE_APPROVAL` | A coordinator must approve members, also after the GPS check. |
 | `HOME_MAX_DISTANCE_METRES` | How close to their street a new member must be (150). |
 | `CHECK_IN_MAX_DISTANCE_METRES` | How close to a street in the booked section a check-in must be (80). |
 | `MAX_GPS_ACCURACY_METRES` | GPS readings less precise than this are refused (100). |
@@ -62,7 +62,7 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 - **Live location:** accepted only while checked in, sent only to members of that section and to the coordinators of the ward (their Live patrols screen), kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
 - **Locked phones:** a website gets no GPS while the screen is off, on Android or iPhone, and there is no permission for it. Pocket mode (`public/js/pocket.js`) keeps the screen on, black and closed to touches. Tracking a locked phone needs a real Android or iPhone app.
 - **Radio and calls:** only between people who are checked in. The Radio button on the patrol card opens a panel over the map with the talk button and a list of everyone on patrol to call. Sound passes through the server, locked by the phones (see End-to-end encryption), and is not recorded.
-- **PIN:** someone who waits for approval sees a 4-digit PIN. Coordinators see it too, with a Contact button that opens WhatsApp with a message asking for the PIN, name and address. The coordinator compares the answer and decides. The PIN goes once they do.
+- **PIN:** someone who is not approved yet sees a 4-digit PIN. Coordinators see it too, with a Contact button that opens WhatsApp with a message asking for the PIN, name and address. The coordinator compares the answer and decides. The PIN goes once they do.
 - **Approved or not:** after the location check the app asks to turn on notifications, and whoever does gets one when a coordinator approves or rejects them.
 - **Shift reminders:** each member turns them on per phone (Shifts, the map or Profile). The server's timer sends one 30 minutes before a shift and one at the start to those who have not checked in, also when the app is closed (`server/push.js`). 
 - **New members:** the moment someone passes the location check, every coordinator of that ward gets a notification on each phone where notifications are on. It is tried again until it goes through or the member is no longer waiting. A tap opens the approval list. They are encrypted for the phone and go through the browser's own push service, for free. The server makes its own key pair and keeps it sealed in the database. An iPhone needs iOS 16.4 and the app on the home screen.

@@ -118,7 +118,6 @@ export async function tellMembers(w) {
     const u = w.user(d.member), later = now() + 600, row = (change, ...values) => w.all(`${change} WHERE member=? AND next=?`, ...values, d.member, later);
     // What counts is how things stand now, for example when a rejection was corrected right away.
     const message = u && { active: { title: 'You are approved', body: `Welcome to the watch of ${areas.get(u.area).file.name}. Tap to open Watch It and choose a section.` },
-      unverified: { title: 'One more step to join the watch', body: 'A coordinator accepted you. Open Watch It at home and do the location check.' },
       rejected: { title: 'You were not approved', body: 'Speak to your watch coordinator if you think this is a mistake.' } }[u.status];
     if (!message) return w.all('DELETE FROM decisions WHERE member=?', d.member);
     w.all('UPDATE decisions SET next=? WHERE member=?', later, d.member); // tried again if the server stops halfway

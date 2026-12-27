@@ -102,9 +102,9 @@ export class Watch extends DurableObject {
   /** A row from users with the personal details filled in. "lookup" is what the phone column holds. */
   full(row) { return row && { ...row, lookup: row.phone, ...this.people.get(row.id) }; }
   name(id) { return short(this.people.get(id)); }
-  /** The PIN that someone who waits for approval sees, and the coordinators too. Made when first needed, different for everyone who waits. */
+  /** The PIN that someone who is not approved yet sees, and the coordinators too. Made when first needed, different for everyone who waits. */
   pin(u) {
-    if (u.status !== 'pending') return null;
+    if (!['pending', 'unverified'].includes(u.status)) return null;
     if (u.pin) return u.pin;
     let pin, tries = 0;
     do pin = randomWord(4, '0123456789'); while (this.one('SELECT 1 FROM users WHERE pin=?', pin) && ++tries < 200);

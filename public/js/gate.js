@@ -14,8 +14,9 @@ export function gate(onChange) {
   const m = S.me;
   root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.mustChange ? choose() : m.status === 'unverified' ? verify() : waiting()}</div>`;
   if (!m && mode === 'signup') loadStreets();
-  if (m && !m.mustChange && m.status !== 'unverified') poll = setInterval(look, 15000);
+  if (m && !m.mustChange) poll = setInterval(look, 15000);
   if (m && !m.mustChange && m.status === 'pending') checkReminders(true).then(() => { note(); return offerReminders(note); });
+  if (m && !m.mustChange && m.status === 'unverified') checkReminders(true).then(note);
 }
 /** Looks whether a coordinator has decided. */
 async function look() {
@@ -58,7 +59,7 @@ const cities = province => S.config.areas.filter(a => a.province === province).m
 async function loadStreets() {
   setStreets(await api('/streets').catch(() => []));
 }
-const signUp = () => html`${brand()}<h1>Register</h1><p>For people who live in the area. After this you do a quick location check at home.</p><form data-form="signup">
+const signUp = () => html`${brand()}<h1>Register</h1><p>For people who live in the area. After this you do a quick location check at home. Not at home now? A coordinator can approve you without it.</p><form data-form="signup">
   ${streetField()}
   <div class="two"><label>Province<select name="province" required>${options(S.config.areas.map(a => a.province))}</select></label><label>City<select name="city" required>${options(new Set(S.config.areas.map(a => a.province)).size === 1 ? S.config.areas.map(a => a.city) : [])}</select></label></div>
   <div class="two"><label>Name<input name="first" autocomplete="given-name" maxlength="60" required></label><label>Surname<input name="last" autocomplete="family-name" maxlength="60" required></label></div>
@@ -77,13 +78,15 @@ const choose = () => html`${brand()}<h1>Choose your own password</h1><p>You sign
   <button class="primary big">Save password</button></form>${footer(false)}`;
 
 const verify = () => html`${brand()}<h1>Confirm where you live</h1><p>Stand at home, at <b>${S.me.house} ${S.me.street}</b>. The app checks once that your phone is there. It keeps the distance to your street, not your position.</p>
-  <button class="primary big" data-gate="verify">${icon('locate')} Check my location</button><p id="gate-status" class="hint" aria-live="polite"></p>${footer()}`;
+  <button class="primary big" data-gate="verify">${icon('locate')} Check my location</button><p id="gate-status" class="hint" aria-live="polite"></p>
+  <h2>Not at home?</h2><p>For example on holiday. A coordinator can approve you without this check. This page then opens the app by itself.</p>${myPin()}<div id="gate-note"></div>${footer()}`;
+const myPin = () => S.me.pin && html`<div class="mypin"><span>Your PIN</span><b aria-label="${[...S.me.pin].join(' ')}">${S.me.pin}</b><p>A coordinator may contact you on WhatsApp and ask for this PIN, your name and your address. Do not give the PIN to anyone else. A coordinator never asks for your password.</p></div>`;
 
 const waiting = () => {
   const s = S.me.status;
   return html`${brand()}<h1>${s === 'pending' ? 'Waiting for approval' : s === 'rejected' ? 'Not approved' : 'Membership suspended'}</h1>
     <p>${s === 'pending' ? 'Your location check passed. A coordinator now checks your name and address. This page opens the app by itself once you are approved.'
-      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${s === 'pending' && S.me.pin && html`<div class="mypin"><span>Your PIN</span><b aria-label="${[...S.me.pin].join(' ')}">${S.me.pin}</b><p>A coordinator may contact you on WhatsApp and ask for this PIN, your name and your address. Do not give the PIN to anyone else. A coordinator never asks for your password.</p></div>`}${s === 'pending' && html`<div id="gate-note"></div>`}${footer(s === 'pending')}`;
+      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${s === 'pending' && myPin()}${s === 'pending' && html`<div id="gate-note"></div>`}${footer(s === 'pending')}`;
 };
 const footer = (code = true) => html`<div class="stack">${code && S.config.areas.find(a => a.id === S.me.area)?.setup && html`<button class="quiet big" data-gate="code">I have a coordinator setup code</button>`}<button class="quiet big" data-gate="logout">Sign out</button></div>`;
 

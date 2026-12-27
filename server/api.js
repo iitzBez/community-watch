@@ -464,8 +464,8 @@ const routes = [
     if (!m || m.area !== u.area) throw notFound();
     if (m.id === u.id) throw new Fail('You cannot change your own membership here.');
     const actions = {
-      // Someone rejected before the GPS check still has to pass it.
-      approve: [['pending', 'rejected'], m.gps_at ? "status='active'" : "status='unverified'"],
+      // Also without the GPS check, for example for someone who is on holiday. The log then says so.
+      approve: [['pending', 'unverified', 'rejected'], "status='active'"],
       reject: [['pending', 'unverified'], "status='rejected'"],
       suspend: [['active'], "status='suspended', coordinator=0"],
       reinstate: [['suspended'], "status='active'"],
@@ -481,7 +481,7 @@ const routes = [
       w.all('UPDATE users SET pass=?, stamp=?, temp=? WHERE id=?', pass, randomHex(12), now() + TEMPORARY, m.id);
       w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);
     } else w.all(`UPDATE users SET ${change}, pin=NULL WHERE id=?`, m.id);
-    w.audit(u.id, m.id, p.action);
+    w.audit(u.id, m.id, p.action === 'approve' && !m.gps_at ? 'approve-away' : p.action);
     if (['approve', 'reject'].includes(p.action)) push.tellDecision(w, m.id);
     if (p.action === 'suspend') {
       w.all('DELETE FROM bookings WHERE user_id=? AND start>?', m.id, now());
