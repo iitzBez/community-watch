@@ -63,6 +63,7 @@ export class Watch extends DurableObject {
       this.sql.exec('INSERT INTO bookings(user_id,section_id,start,reminded,hour) SELECT user_id,section_id,start+1800,reminded,start FROM bookings');
       this.all('UPDATE patrols SET ends=ends+? WHERE ended IS NULL AND ends>?', GRACE, now());
     }
+    if (!this.all('PRAGMA table_info(audit)').some(c => c.name === 'who')) this.sql.exec('ALTER TABLE audit ADD COLUMN who TEXT'); // the name of a member that a coordinator deleted
     addStreets(this);
     addWalks(this);
 
@@ -115,10 +116,19 @@ export class Watch extends DurableObject {
     return count;
   }
 
-  /** Remembers who did what to whom, by id only, for a year. */
-  audit(by, target, what) {
+  /** Remembers who did what to whom, by id only, for a year. When a coordinator deletes a member, "who" keeps the name, because the id no longer leads to one. */
+  audit(by, target, what, who = null) {
     this.all('DELETE FROM audit WHERE at<?', now() - 365 * DAY);
-    this.all('INSERT INTO audit(at,by,target,what) VALUES(?,?,?,?)', now(), by, target, what);
+    this.all('INSERT INTO audit(at,by,target,what,who) VALUES(?,?,?,?,?)', now(), by, target, what, who);
+  }
+  /** The name and ward of a member who is about to be deleted, for the list of coordinator actions. Encrypted when there is a key. */
+  async keepName(id) {
+    const { first, last, area } = this.user(id) ?? {}, kept = { name: `${first} ${last}`, area };
+    return this.vault ? this.vault.seal(`audit ${id}`, kept) : JSON.stringify(kept);
+  }
+  async keptName(a) {
+    try { return a.who[0] === '{' ? JSON.parse(a.who) : await this.vault.unseal(`audit ${a.target}`, a.who); }
+    catch (e) { console.error(`A name in the coordinator actions could not be read. ${e.message}`); return null; }
   }
 
   // ---------------------------------------------------------------- requests and connections

@@ -429,9 +429,11 @@ const routes = [
     if (!m || m.area !== u.area) throw notFound();
     return history(w, m);
   }],
-  ['GET', '/api/coordinator/log', COORDINATOR, ({ w, u }) => {
-    const name = id => { const m = w.user(id); return m && m.area === u.area ? `${m.first} ${m.last}` : null; };
-    return w.all('SELECT * FROM audit ORDER BY id DESC LIMIT 200').map(a => ({ at: a.at, what: a.what, by: name(a.by), target: name(a.target) })).filter(a => a.by || a.target).slice(0, 40);
+  ['GET', '/api/coordinator/log', COORDINATOR, async ({ w, u }) => {
+    const names = new Map(), rows = w.all('SELECT * FROM audit ORDER BY id DESC LIMIT 1000');
+    for (const a of rows) if (a.who) { const kept = await w.keptName(a); names.set(a.target, kept?.area === u.area ? kept.name : null); }
+    const name = id => { if (!names.has(id)) { const m = w.user(id); names.set(id, m && m.area === u.area ? `${m.first} ${m.last}` : null); } return names.get(id); };
+    return rows.map(a => ({ at: a.at, what: a.what, by: name(a.by), target: name(a.target) })).filter(a => a.by || a.target).slice(0, 300);
   }],
   // Corrects a misspelled street or a wrong house number. The member stays in this ward, so the street has to be here, or be marked as not on the map.
   ['POST', '/api/coordinator/members/:id/address', COORDINATOR, async ({ w, u, p, b }) => {
@@ -452,8 +454,10 @@ const routes = [
     return {};
   }, 'user'],
   ['POST', '/api/coordinator/members/:id/:action', COORDINATOR, async ({ w, u, p, b }) => {
+    let who;
     if (['password', 'promote', 'delete'].includes(p.action)) {
       await confirm(w, u, b.password, 'Your own password is wrong.');
+      if (p.action === 'delete') who = await w.keepName(p.id);
       if (!w.user(u.id)?.coordinator) throw notFound(); // may have changed while the password was checked
     }
     const password = p.action === 'password' ? randomWord(10) : null, pass = password && await w.hashPassword(password), m = w.user(p.id);
@@ -472,7 +476,7 @@ const routes = [
     };
     const [from, change] = Object.hasOwn(actions, p.action) ? actions[p.action] : [[]];
     if (!from.includes(m.status)) throw new Fail('That is not possible for this member right now. Reload and try again.', 409);
-    if (p.action === 'delete') { w.audit(u.id, m.id, 'delete'); removeMember(w, m); return {}; }
+    if (p.action === 'delete') { w.audit(u.id, m.id, 'delete', who); removeMember(w, m); return {}; }
     if (pass) {
       w.all('UPDATE users SET pass=?, stamp=?, temp=? WHERE id=?', pass, randomHex(12), now() + TEMPORARY, m.id);
       w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);

@@ -191,7 +191,7 @@ q { display: block; font-style: italic; }
 /* The categories under Members, which stand out from the names inside them */
 .group { margin-top: 10px; border: 0; } .group[open] { padding-bottom: 6px; } .group > summary { min-height: 48px; padding: 4px 12px; background: var(--fill); border-radius: 12px; }
 .group > summary h2 { flex: 1; margin: 0; font-size: 1.15rem; font-weight: 800; color: var(--brand); } .group > summary i { font-style: normal; font-weight: 800; font-size: .95rem; min-width: 28px; padding: 3px 8px 1px; border-radius: 99px; text-align: center; background: var(--panel); }
-.group > .people { border: 0; } .group > :is(.people, .list) { padding: 0 12px; } .group .person:last-child, .group li:last-child { border-bottom: 0; }
+.group > .people { border: 0; } .group > :is(.people, .list, .search, .hint) { padding: 0 12px; } .group .person:last-child, .group li:last-child { border-bottom: 0; }
 .fold { margin-top: 20px; border-top: 1px solid var(--line); } .fold h2 { margin: 0; } .fold li:last-child { border: 0; }
 .incident h2 { margin: 0; } .incident p, .member p { margin: 4px 0; }
 .incident time { color: var(--soft); font-size: .9rem; white-space: nowrap; }

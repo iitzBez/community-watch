@@ -81,8 +81,8 @@ A GPS position sent by a phone can be faked by someone determined. That is why c
 - **Community:** the tab with shared information. Under the known issues it holds the patrol leaderboard: the 20 active members with the most patrols in all wards, by first name and the first letter of the surname, with their ward.
 - **Patrol history:** Profile shows a member's own completed patrols; coordinators see the same per person under Members (`server/history.js`). It keeps dates, times, sections, notes and the names of the streets walked, not the route. It goes when the account is deleted.
 - **Address:** coordinators can correct a member's street and house number under Members. The GPS distance to the old street is then removed.
-- **Deleting members:** coordinators can delete a suspended member, after typing their own password. It removes the same things as deleting your own account.
-- **Coordinator actions** are listed under Members and kept for a year.
+- **Deleting members:** coordinators can delete a suspended member, after typing their own password. It removes the same things as deleting your own account, except the name, which stays in the coordinator actions (encrypted with `DATA_KEY`).
+- **Coordinator actions** are listed under Members, with a search bar, and kept for a year.
 - **Browser rules** are in `public/_headers` and `server/index.js`. If the site moves to another address, change it in the `connect-src` line of `_headers`.
 - Delete the `SETUP_CODE` secret once there is a coordinator. If the last coordinator leaves, the code would work again.
 

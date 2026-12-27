@@ -257,10 +257,11 @@ function draw() {
   skipped = false;
   if (out === drawn) return;
   const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
-  const typed = $('#find')?.value;
+  const typed = $('#find')?.value, typedLog = $('#findlog')?.value;
   view.innerHTML = drawn = out;
   if (!typed) ui.groups = null;
   if (typed && $('#find')) { $('#find').value = typed; findSection(typed); }
+  if (typedLog && $('#findlog')) { $('#findlog').value = typedLog; findAction(typedLog); }
   view.scrollTop = y;
   view.querySelectorAll('details').forEach((d, i) => { if (open.has(key(d, i))) d.open = true; });
   if (cardY && $('.card h1', view)?.textContent === title) $('.card', view).scrollTop = cardY; // the same card stays where it was scrolled to
@@ -396,7 +397,10 @@ const views = {
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<details class="person group" id="g-${k}"><summary><h2>${v}</h2><i>${l.length}</i></summary><div class="people">${l.map(row)}</div></details>`; })}
       <p id="nofind" hidden>No member matches. Check the spelling, or try part of the name.</p>
-      ${ui.audit?.length > 0 && html`<details class="person group" id="audit"><summary><h2>Coordinator actions</h2><i>${ui.audit.length}</i></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off', 'issue', 'issue-edit', 'issue-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
+      ${ui.audit?.length > 0 && html`<details class="person group" id="audit"><summary><h2>Coordinator actions</h2><i>${ui.audit.length}</i></summary><label class="search">Find an action<input id="findlog" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, action or date"></label><ul class="list">${ui.audit.map((a, i) => {
+        const by = a.by ?? 'A former member', did = DID[a.what] ?? a.what, whom = !['setup', 'telegram', 'telegram-off', 'issue', 'issue-edit', 'issue-off'].includes(a.what) && (a.target ?? 'a former member'), when = `${day(a.at)} ${time(a.at)}`;
+        return html`<li data-log="${[by, did, whom || '', when].join(' ').toLowerCase()}" ${i >= LATEST && 'hidden'}><div>${by} ${did}${whom && html` <b>${whom}</b>`}<br><small>${when}</small></div></li>`; })}</ul>
+        <p id="nolog" class="hint" hidden>No action matches. Check the spelling, or try part of the name.</p>${ui.audit.length > LATEST && html`<p id="oldlog" class="hint">These are the newest ${LATEST}. Search to find older ones.</p>`}</details>`}`;
   }
 };
 
@@ -580,6 +584,7 @@ function go(v) {
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited(); celebrate();
 }
+const LATEST = 40; // coordinator actions on screen before anything is searched
 const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', delete: 'deleted', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', address: 'corrected the address of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
 const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); ui.history = {}; draw(); };
@@ -693,7 +698,7 @@ const actions = {
     const m = ui.members.find(m => m.id === b.dataset.id), what = b.dataset.do, name = `${m.first} ${m.last}`;
     if (what === 'address') return correctAddress(m, name);
     const sure = { reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members and see addresses and numbers.'],
-      delete: [`Delete ${name}?`, 'This removes their details, shifts, patrols, reports and photos. It cannot be undone. Reports already sent to Telegram stay there. They can register again with the same number, but then need a coordinator to approve them. To keep someone out, leave them suspended.'],
+      delete: [`Delete ${name}?`, 'This removes their details, shifts, patrols, reports and photos. It cannot be undone. Reports already sent to Telegram stay there. They can register again with the same number, but then need a coordinator to approve them. To keep someone out, leave them suspended. Their name stays in Coordinator actions for a year.'],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
     const fields = ['password', 'promote', 'delete'].includes(what) ? myPassword : [];
     const answer = sure && await ask({ title: sure[0], text: sure[1], ok: what === 'delete' ? 'Delete member' : 'Yes, continue', danger: what !== 'promote', fields });
@@ -737,7 +742,14 @@ for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, sto
 document.addEventListener('contextmenu', e => { if (e.target.closest('#ptt')) e.preventDefault(); });
 document.addEventListener('keydown', e => { if (e.code === 'Space' && e.target.id === 'ptt') { e.preventDefault(); if (!e.repeat) talk(); } });
 document.addEventListener('keyup', e => { if (e.code === 'Space') stopTalking(); });
-view.addEventListener('input', e => { if (e.target.id === 'find') findSection(e.target.value); });
+view.addEventListener('input', e => { if (e.target.id === 'find') findSection(e.target.value); if (e.target.id === 'findlog') findAction(e.target.value); });
+/** Hides coordinator actions without the typed words. */
+function findAction(text) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean), all = [...view.querySelectorAll('[data-log]')];
+  all.forEach((li, i) => { li.hidden = words.length ? !words.every(w => li.dataset.log.includes(w)) : i >= LATEST; });
+  $('#nolog').hidden = all.some(li => !li.hidden);
+  if ($('#oldlog')) $('#oldlog').hidden = words.length > 0;
+}
 /** Hides sections or members without the typed words. Done here and not in draw(), so the keyboard stays open. */
 function findSection(text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
