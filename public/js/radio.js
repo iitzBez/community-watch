@@ -20,11 +20,16 @@ const table = Float32Array.from({ length: 256 }, (_, i) => {
   const u = ~i & 0xff, exp = u >> 4 & 7, v = ((u & 0x0f) << 3) + 132 << exp;
   return (u & 0x80 ? 132 - v : v - 132) / 32768;
 });
+const LOUDER = 2.2;
 async function openSpeaker() {
   await ctx.audioWorklet.addModule('/js/speaker-worklet.js');
   const node = new AudioWorkletNode(ctx, 'speaker', { numberOfInputs: 0, outputChannelCount: [1] });
   node.port.onmessage = e => { if (e.data.check) showCheck(e.data.check); else beep([[1200, .06]]); }; // otherwise somebody's turn has been played to the end
-  node.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3600 })).connect(ctx.destination);
+  // Louder than it arrives, because a phone at full volume is still soft: quiet voices are lifted most, and peaks are rounded off instead of crackling.
+  node.connect(new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3600 }))
+    .connect(new DynamicsCompressorNode(ctx, { threshold: -30, knee: 12, ratio: 6, attack: .004, release: .18 }))
+    .connect(new GainNode(ctx, { gain: LOUDER / 4 })).connect(new WaveShaperNode(ctx, { curve: Float32Array.from({ length: 2049 }, (_, i) => Math.tanh((i / 1024 - 1) * 4)) }))
+    .connect(ctx.destination);
   return node;
 }
 const toSpeaker = async message => (await speaker)?.port.postMessage(message);
@@ -119,7 +124,7 @@ let ringer, calling = null; // calling: the key pair for the call being made or 
 const ring = on => {
   clearInterval(ringer); navigator.vibrate?.(0);
   if (!on) return;
-  const once = () => { beep(radio.call?.state === 'incoming' ? [[660, .25], [880, .25], [660, .25]] : [[425, .5]], .15); if (radio.call?.state === 'incoming') navigator.vibrate?.([300, 150, 300]); };
+  const once = () => { const incoming = radio.call?.state === 'incoming'; beep(incoming ? [[660, .25], [880, .25], [660, .25]] : [[425, .5]], incoming ? .7 : .25); if (radio.call?.state === 'incoming') navigator.vibrate?.([300, 150, 300]); };
   once(); ringer = setInterval(once, 2500);
 };
 export async function dial(user) {
