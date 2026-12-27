@@ -45,7 +45,8 @@ export async function enter() {
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; }
-  if (location.hash === '#approvals') { // opened with a tap on the notification about a new member
+  if (['#approvals', '#away'].includes(location.hash)) {
+    if (location.hash === '#away') showAway(); // opened with a tap on the notification about a new member
     history.replaceState(history.state, '', '/');
     if (S.me.coordinator) { S.view = 'coordinator'; S.section = null; S.choosing = false; }
   }
@@ -261,6 +262,7 @@ function draw() {
   if (typedLog && $('#findlog')) { $('#findlog').value = typedLog; findAction(typedLog); }
   view.scrollTop = y;
   view.querySelectorAll('details').forEach((d, i) => { if (open.has(key(d, i))) d.open = true; });
+  if (ui.away && S.view === 'coordinator' && ui.members) { ui.away = false; const g = $('#g-unverified'); if (g) { g.open = true; g.scrollIntoView(); } }
   if (cardY && $('.card h1', view)?.textContent === title) $('.card', view).scrollTop = cardY; // the same card stays where it was scrolled to
   drawRadio();
 }
@@ -585,6 +587,8 @@ function load(v) {
   if (v === 'profile') loadHistory('me');
   draw(); refreshSize();
 }
+/** After a tap on the notification about someone without the GPS check: the members page opens at that group, once the list is new. */
+function showAway() { ui.away = true; ui.members = null; }
 function go(v) {
   here.scroll = view.scrollTop;
   if (S.choosing) { S.choosing = false; S.section = null; drawMap(); }
@@ -783,6 +787,6 @@ function drawTestBar() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { S.section = null; go('map'); drawMap(); } // a tap on a reminder
-    if (e.data === 'approval' && joined && S.me.coordinator && !here.report && !pocketOpen()) go('coordinator'); });
+    if (['approval', 'away'].includes(e.data) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (e.data === 'away') showAway(); go('coordinator'); } });
 }
 boot();

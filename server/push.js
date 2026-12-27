@@ -78,15 +78,17 @@ export async function notify(w, user, message, seconds, { only, anyone } = {}) {
 
 // ---------------------------------------------------------------- new members who wait for approval
 // approvals: which coordinator still has to be told about which member. A row stays until a push service took the message, or until nobody has to be told any more.
-const TELL = `FROM approvals a JOIN users m ON m.id=a.member AND m.status='pending' JOIN users c ON c.id=a.coordinator AND c.coordinator=1 AND c.status='active' AND c.temp IS NULL AND c.area=m.area
+const TELL = `FROM approvals a JOIN users m ON m.id=a.member AND m.status IN ('pending','unverified') JOIN users c ON c.id=a.coordinator AND c.coordinator=1 AND c.status='active' AND c.temp IS NULL AND c.area=m.area
   WHERE EXISTS(SELECT 1 FROM push p WHERE p.user_id=c.id AND p.stamp=c.stamp)`;
 
-/** Call when a member starts to wait. Tells every coordinator of the ward, also those who turn on notifications only later. */
+const AWAY = 10 * 60; // most people do the location check right after signing up, so coordinators hear about someone without it only after this
+
+/** Call after signing up, and when a member starts to wait for approval. Tells every coordinator of the ward, also those who turn on notifications only later. */
 export function askApproval(w, u) {
-  w.all(`DELETE FROM approvals WHERE member NOT IN (SELECT id FROM users WHERE status='pending') OR coordinator NOT IN (SELECT id FROM users WHERE coordinator=1 AND status='active')`);
+  w.all(`DELETE FROM approvals WHERE member NOT IN (SELECT id FROM users WHERE status IN ('pending','unverified')) OR coordinator NOT IN (SELECT id FROM users WHERE coordinator=1 AND status='active')`);
   const to = w.all("SELECT id FROM users WHERE area=? AND coordinator=1 AND status='active'", u.area).map(c => c.id);
-  for (const id of to) w.all('INSERT OR REPLACE INTO approvals(coordinator,member,next) VALUES(?,?,?)', id, u.id, now());
-  w.send(to, 'waiting', short(u)); // for apps that are open
+  for (const id of to) w.all('INSERT OR REPLACE INTO approvals(coordinator,member,next) VALUES(?,?,?)', id, u.id, now() + (u.status === 'pending' ? 0 : AWAY));
+  if (u.status === 'pending') w.send(to, 'waiting', short(u)); // for apps that are open
   w.schedule();
 }
 export const nextApproval = w => Math.max(w.tellAgain ?? 0, Math.min(w.one(`SELECT MIN(a.next) t ${TELL}`).t ?? Infinity, w.one('SELECT MIN(next) t FROM decisions').t ?? Infinity));
@@ -94,14 +96,16 @@ export const nextApproval = w => Math.max(w.tellAgain ?? 0, Math.min(w.one(`SELE
 export async function tellCoordinators(w) {
   if ((w.tellAgain ?? 0) > now()) return;
   w.tellAgain = 0;
-  const due = w.all(`SELECT a.* ${TELL} AND a.next<=? ORDER BY a.next, m.gps_at`, now());
-  await Promise.all([...new Set(due.map(a => a.coordinator))].slice(0, ASKED).map(async id => {
-    const mine = due.filter(a => a.coordinator === id), waiting = w.all("SELECT id FROM users WHERE area=? AND status='pending' ORDER BY gps_at DESC, rowid DESC", w.user(id).area), newest = short(w.user(waiting[0].id));
+  const due = w.all(`SELECT a.*, m.status='unverified' away ${TELL} AND a.next<=? ORDER BY a.next, m.gps_at`, now());
+  await Promise.all(Object.values(Object.groupBy(due, a => `${a.coordinator} ${a.away}`)).slice(0, ASKED).map(async mine => {
+    const id = mine[0].coordinator, away = !!mine[0].away;
+    // Without the location check only those not told about yet count, because some never finish signing up.
+    const waiting = away ? mine.map(a => ({ id: a.member })).reverse() : w.all("SELECT id FROM users WHERE area=? AND status='pending' ORDER BY gps_at DESC, rowid DESC", w.user(id).area), newest = short(w.user(waiting[0].id));
     const set = (a, change, ...values) => w.all(`${change} WHERE coordinator=? AND member=? AND next=?`, ...values, id, a.member, a.next);
     const later = now() + 600;
     for (const a of mine) { set(a, 'UPDATE approvals SET next=?', later); a.next = later; } // tried again if the server stops halfway
     // One notification that always shows the latest: a newer one replaces it on the phone.
-    const { retry } = await notify(w, id, { ...waiting.length === 1 ? { title: 'New member waiting for approval', body: `${newest} wants to join the watch. Tap to check and approve.` }
+    const { retry } = await notify(w, id, away ? { title: 'Signed up without the GPS check', body: `${waiting.length === 1 ? `${newest} has` : `${newest} and ${waiting.length - 1} more have`} not done the check at home. Tap to see if you can approve them.`, tag: 'away' } : { ...waiting.length === 1 ? { title: 'New member waiting for approval', body: `${newest} wants to join the watch. Tap to check and approve.` }
       : { title: `${waiting.length} members are waiting for approval`, body: `The newest is ${newest}. Tap to check and approve.` }, tag: 'approval' }, 7 * DAY);
     for (const a of mine) if (retry) set(a, 'UPDATE approvals SET next=?, tries=tries+1', now() + Math.min(3600, 60 * 2 ** Math.min(a.tries, 6))); else set(a, 'DELETE FROM approvals');
   }));

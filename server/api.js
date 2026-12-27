@@ -142,6 +142,7 @@ const routes = [
     w.addTry(made, 3600);
     w.people.set(id, details);
     const u = w.full(row);
+    push.askApproval(w, u);
     return signIn(w, request, u, meDto(w, u));
   }, 'auth'],
 

@@ -1,5 +1,5 @@
 // Keeps the app usable without signal, so a report can still be sent. Always prefers the newest version.
-const CACHE = 'watch-46';
+const CACHE = 'watch-47';
 const SHELL = ['/', '/css/app.css', '/fonts/overpass.woff2', '/vendor/leaflet/leaflet.js', '/vendor/leaflet/leaflet.css', '/icons/icon-192.png',
   '/js/app.js', '/js/badges.js', '/js/core.js', '/js/gate.js', '/js/install.js', '/js/issues.js', '/js/frames.js', '/js/geo.js', '/js/hub.js', '/js/map.js', '/js/pocket.js', '/js/radio.js', '/js/reminders.js', '/js/report.js', '/js/seal.js', '/js/streets.js', '/js/theme.js', '/js/mic-reader.js', '/js/mic-worklet.js', '/js/speaker-worklet.js'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
@@ -17,9 +17,9 @@ self.addEventListener('push', e => {
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const approval = e.notification.tag === 'approval';
+  const tag = e.notification.tag, page = { approval: '/#approvals', away: '/#away' }[tag];
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async open => {
-    if (!open.length) return self.clients.openWindow(approval ? '/#approvals' : '/');
-    await open[0].focus(); open[0].postMessage(approval ? 'approval' : 'shift');
+    if (!open.length) return self.clients.openWindow(page ?? '/');
+    await open[0].focus(); open[0].postMessage(page ? tag : 'shift');
   }));
 });
