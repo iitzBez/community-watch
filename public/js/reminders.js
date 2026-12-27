@@ -1,6 +1,6 @@
 // Shift reminders on this phone, also while the app is closed. The server decides when to send them (server/push.js), sw.js shows them.
-import { S, api, store, ApiError } from './core.js';
-import { ios, installed } from './install.js';
+import { S, $, api, html, store, toast, ApiError } from './core.js';
+import { ios, installed, quietMoment } from './install.js';
 
 const able = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!S.config?.pushKey;
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -16,10 +16,20 @@ async function register(test) {
   await api('/me/push', { endpoint, key: keys.p256dh, auth: keys.auth, test });
 }
 
+// Who turned reminders on here. It stays after signing out, so that they are on again when the same member signs in. Older versions saved true.
+const wanted = () => [true, S.me?.id].includes(store.get('reminders'));
+const passing = e => e.status === 0 || e.status === 429 || e.status >= 500; // no signal or a busy server
+
 /** Looks up how things stand: on, off, blocked, install (an iPhone needs the app on its home screen first) or none. Keeps the server's copy up to date. */
 export async function checkReminders(send = false) {
-  S.reminders = !able() ? ios && !installed() ? 'install' : 'none' : Notification.permission === 'denied' ? 'blocked' : Notification.permission === 'granted' && store.get('reminders') ? 'on' : 'off';
-  if (send && S.reminders === 'on') await register().catch(e => { if (e.status !== 0) { console.error(e); S.reminders = 'off'; } }); // without signal it is tried again next time
+  S.reminders = !able() ? ios && !installed() ? 'install' : 'none' : Notification.permission === 'denied' ? 'blocked' : Notification.permission === 'granted' && wanted() ? 'on' : 'off';
+  if (!send || S.reminders !== 'on') return;
+  store.set('reminders', S.me.id);
+  await register().catch(async e => {
+    if (passing(e)) return; // tried again next time
+    await new Promise(r => setTimeout(r, 5000)); // the phone's own notification service sometimes needs a second try
+    await register().catch(e => { if (!passing(e)) { console.error(e); S.reminders = 'off'; } });
+  });
 }
 
 /** Must run straight from a tap, or the phone does not show its question. */
@@ -29,8 +39,33 @@ export async function turnOn() {
   // The first time, the phone may need half a minute to reach its notification service.
   const slow = new Promise((_, no) => setTimeout(() => no(new ApiError('Your phone cannot reach its notification service right now. Check your connection and try again.', 0)), 60000));
   try { await Promise.race([register(true), slow]); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
-  store.set('reminders', true);
+  store.set('reminders', S.me.id);
   await checkReminders();
+}
+/** For signing out: nothing more arrives on this phone until this member signs in again. */
+export async function pause() {
+  const sub = able() && await current().catch(() => null);
+  if (sub) await api('/me/push', { endpoint: sub.endpoint, off: true }).catch(() => {});
+}
+
+/** Asks a member once on each phone, the first time they come into the app there. An iPhone can only do this once the app is installed. */
+export async function offerReminders(changed) {
+  const box = $('#notify'), id = S.me.id;
+  if (S.reminders !== 'off' || store.get('remindersAsked') === id) return;
+  await quietMoment();
+  if (S.reminders !== 'off' || S.me?.id !== id) return; // turned on or signed out meanwhile
+  box.innerHTML = html`<header><img src="/icons/icon-192.png" alt="" width="56" height="56"><h2>Turn on notifications</h2></header><p>${S.me.coordinator ? 'Hear about new members who wait for approval, and get a reminder before your shifts.' : 'Get a reminder 30 minutes before your shift, and when it starts.'} It also works when the app is closed.</p>
+    <p class="hint">Your phone asks for permission next. Tap <b>Allow</b>.</p><p class="warn" role="alert" hidden></p><button class="primary big">Turn on</button><button class="quiet big">Not now</button>`;
+  const [yes, no] = box.querySelectorAll('button'), problem = $('.warn', box);
+  no.onclick = () => box.close();
+  box.onclose = () => store.set('remindersAsked', id);
+  yes.onclick = async () => {
+    yes.disabled = true; yes.textContent = 'One moment'; problem.hidden = true;
+    try { await turnOn(); box.close(); toast('Notifications are on. A test notification is on its way.'); }
+    catch (e) { problem.textContent = e.message; problem.hidden = false; yes.disabled = false; yes.textContent = 'Try again'; no.textContent = 'Close'; }
+    changed();
+  };
+  box.showModal();
 }
 export async function turnOff() {
   store.set('reminders', null);

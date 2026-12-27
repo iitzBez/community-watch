@@ -76,6 +76,7 @@ const paths = {
   mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
   locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
   lock: '<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',
+  eye: '<path d="M2 12C6.500 5 17.500 5 22 12C17.500 19 6.500 19 2 12Z"/><circle cx="12" cy="12" r="3"/>', uneye: '<path d="M2 12C6.500 5 17.500 5 22 12C17.500 19 6.500 19 2 12Z"/><circle cx="12" cy="12" r="3"/><path d="M4 20 20 4"/>',
   camera: '<path d="M3 7.500h4.500L9 5h6l1.500 2.500H21V19.500H3V7.500Z"/><circle cx="12" cy="13" r="3.700"/>',
   car: '<path d="M4 16v-4l2-5.5h12L20 12v4zM4 12h16M6 16v2.5M18 16v2.5M7.5 14h1M15.5 14h1"/>', gallery: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.700"/><path d="M4 18l5.500-5.500 3.500 3.500 3-3 4.500 4.500"/>'
 };
@@ -110,19 +111,30 @@ document.addEventListener('pointerdown', e => {
 }, true);
 
 /** Shows a dialog. Resolves to null when cancelled, otherwise an object with the field values. */
-export function ask({ title, text, fields = [], ok = 'OK', danger = false, cancel = 'Cancel' }) {
+/** "body" is extra HTML for the form. "check" runs before it closes: what it returns is added to the answers, an error is shown and keeps it open. */
+export function ask({ title, text, fields = [], body, check, ok = 'OK', danger = false, cancel = 'Cancel' }) {
   const d = $('#dialog');
   d.innerHTML = html`<form method="dialog"><h2>${title}</h2>${text && html`<p>${text}</p>`}
     ${fields.map(f => html`<label>${f.label}${f.type === 'textarea' ? html`<textarea name="${f.name}" rows="3" maxlength="500"></textarea>`
-      : html`<input name="${f.name}" type="${f.type ?? 'text'}" autocomplete="${f.autocomplete ?? 'off'}" ${f.required !== false ? 'required' : ''}>`}</label>`)}
+      : html`<input name="${f.name}" type="${f.type ?? 'text'}" autocomplete="${f.autocomplete ?? 'off'}" ${f.required !== false ? 'required' : ''}>`}</label>`)}${body}${check && html`<p class="warn" id="dialog-error" role="alert" hidden></p>`}
     <div class="row end">${cancel && html`<button type="button" class="quiet" data-cancel>${cancel}</button>`}<button class="${danger ? 'danger' : 'primary'}" value="ok">${ok}</button></div></form>`;
   d.returnValue = '';
   d.showModal();
+  let extra = {};
+  if (check) $('form', d).onclick = $('form', d).oninput = () => { $('#dialog-error', d).hidden = true; };
+  if (check) $('form', d).onsubmit = e => { const p = $('#dialog-error', d); p.hidden = true; try { extra = check(); } catch (err) { e.preventDefault(); p.textContent = err.message; p.hidden = false; } };
   return new Promise(resolve => {
     const cancelButton = $('[data-cancel]', d);
     if (cancelButton) cancelButton.onclick = () => d.close('');
-    d.onclose = () => resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('form', d))) : null);
+    d.onclose = () => resolve(d.returnValue === 'ok' ? { ...Object.fromEntries(new FormData($('form', d))), ...extra } : null);
   });
+}
+
+export const PASSWORD_HINT = 'At least 8 characters, with 1 uppercase letter, 1 lowercase letter, 1 number and 1 special character, such as ! or #.';
+/** The same list as in server/util.js, which has the last word. */
+export function checkPassword(p) {
+  const missing = [[/^.{8,}$/su, '8 characters'], [/\p{Lu}/u, '1 uppercase letter'], [/\p{Ll}/u, '1 lowercase letter'], [/\p{N}/u, '1 number'], [/[^\p{L}\p{N}\s]/u, '1 special character']].filter(([rule]) => !rule.test(p));
+  if (missing.length) throw new Error(`Your password still needs at least ${missing.map(m => m[1]).join(', ')}.`);
 }
 
 /** Runs an action from a button: disables it while busy and shows any error. */

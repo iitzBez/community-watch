@@ -48,6 +48,8 @@ button:disabled { cursor: default; opacity: .6; }
 label, .label { display: block; font-weight: 650; font-size: .95rem; margin: 0 0 12px; }
 .label { margin-bottom: 4px; }
 input:not([type=checkbox], [type=radio], [type=file]), select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-weight: 400; font-size: max(16px, 1rem); /* an iPhone zooms in on anything smaller */ color: var(--ink); background: var(--panel); border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 11px 6px; min-height: 42px; }
+.secret { display: block; position: relative; } .secret input { padding-right: 50px; } .secret input::-ms-reveal { display: none; } .secret + small { display: block; margin-top: 8px; } /* clear of the ring around the box */
+.secret button { position: absolute; right: 0; top: 0; bottom: 0; width: 46px; min-height: 0; padding: 0; background: none; color: var(--soft); } .secret svg { width: 22px; height: 22px; }
 textarea { resize: vertical; }
 ::placeholder { color: var(--soft); opacity: .8; }
 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--brand); flex: none; margin: 0; }
@@ -57,6 +59,7 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--brand); fl
 .streetbox { position: relative; } .streetbox input { scroll-margin-top: 48px; } #street-note { margin: -4px 0 12px; }
 #streets { position: absolute; z-index: 5; top: calc(100% - 8px); left: 0; right: 0; max-height: 268px; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1.5px solid var(--brand); border-radius: 11px; box-shadow: var(--shadow); }
 #streets li { padding: 11px 13px 9px; border-top: 1px solid var(--line); cursor: pointer; } #streets li:first-child { border-top: 0; } #streets li:is(:hover, [aria-selected=true]):not(.none) { background: var(--fill); } #streets small { display: block; color: var(--soft); font-size: .85rem; line-height: 1.3; }
+dialog:has(.streetbox) { overflow: visible; margin-top: max(12px, env(safe-area-inset-top)); } dialog #streets { max-height: 224px; } /* at the top, with room for the list above the keyboard */
 #streets .none { cursor: default; color: var(--soft); } #streets .other { font-weight: 700; color: var(--brand); }
 details { margin: 8px 0; }
 summary { cursor: pointer; font-weight: 700; padding: 7px 0; color: var(--brand); }
@@ -227,7 +230,7 @@ body:has(#call.bar:not([hidden])) :is(#report, #issue) { bottom: calc(var(--nav)
 .toast { pointer-events: auto; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; max-width: 460px; background: var(--ink); color: var(--bg); font-weight: 600; padding: 9px 13px 7px; border-radius: 11px; box-shadow: var(--shadow); }
 .toast.bad, .toast.alarm { background: var(--red); color: #fff; } .toast.alarm { font-size: 1.1rem; font-weight: 750; }
 dialog { border: 0; border-radius: 15px; padding: 16px; width: min(420px, calc(100% - 32px)); background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
-#install header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } #install h2 { margin: 0; } #install img { border-radius: 13px; } #install .big + .big { margin-top: 8px; }
+:is(#install, #notify) header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } :is(#install, #notify) h2 { margin: 0; } :is(#install, #notify) img { border-radius: 13px; } :is(#install, #notify) .big + .big { margin-top: 8px; }
 #install ol { padding-left: 22px; margin: 0 0 16px; } #install li { margin: 8px 0; } #install svg { width: 22px; height: 22px; vertical-align: -5px; }
 dialog::backdrop { background: #0f0c18a0; } dialog h2 { margin-top: 0; font-size: 1.25rem; }
 #testbar { background: var(--on-lime); color: var(--lime); padding: 6px 12px 4px; font-size: .85rem; z-index: 5; }

@@ -1,11 +1,12 @@
-import { S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
+import { PASSWORD_HINT, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
+import { streetField, setStreets, chosenStreet } from './streets.js';
 import { offerInstall, showInstall } from './install.js';
-import { checkReminders, turnOn, turnOff } from './reminders.js';
+import { checkReminders, offerReminders, pause, turnOn, turnOff } from './reminders.js';
 import { Hub } from './hub.js';
 import { BADGES, badgeAt, foil, who } from './badges.js';
 import { issueCard, issueOpen, openIssue, closeIssue } from './issues.js';
@@ -55,7 +56,7 @@ export async function enter() {
   await connect();
   await refreshAll();
   ui.ready = true; checkInFirst(true); draw(); celebrate();
-  checkReminders(true).then(draw);
+  checkReminders(true).then(() => { draw(); return offerReminders(draw); });
   zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
 }
@@ -381,12 +382,12 @@ const views = {
     const row = m => html`<details class="person" id="m-${m.id}" data-find="${`${m.first} ${m.last} ${m.house} ${m.street}${m.coordinator ? ' coordinator' : ''}`.toLowerCase()}" data-phone="${m.phone.replace(/^\+27/, '0')}">
       <summary>${foil(m.badge)}<b>${m.first} ${m.last}</b>${m.coordinator && html`<em>Coordinator</em>`}<span>${m.house} ${m.street}</span></summary>${about(m)}</details>`;
     const about = m => html`<p>${m.house} ${m.street}<br><a href="tel:${m.phone}">${m.phone}</a></p>
-      <p class="meta">${m.gpsAt ? m.streetListed ? `GPS check: ${Math.round(m.gpsDistance)} m from ${m.street}, ${day(m.gpsAt)} ${time(m.gpsAt)}` : 'GPS check: inside the area' : 'GPS check not done yet'}</p>
+      <p class="meta">${m.gpsAt ? m.streetListed && m.gpsDistance == null ? `GPS check: inside the area, before the street was corrected` : m.streetListed ? `GPS check: ${Math.round(m.gpsDistance)} m from ${m.street}, ${day(m.gpsAt)} ${time(m.gpsAt)}` : 'GPS check: inside the area' : 'GPS check not done yet'}</p>
       ${!m.streetListed && html`<p class="warn">This street is not on the map. Check the address yourself.</p>`}${m.sameAddress.length > 0 && html`<p class="warn">Same address as ${m.sameAddress.join(', ')}.</p>`}
       <div class="row">${m.status === 'pending' ? html`${act(m, 'approve', 'Approve', 'primary')}${act(m, 'reject', 'Reject')}` : m.id === S.me.id ? html`<span class="meta">This is you</span>` : html`
         ${m.status === 'active' && html`${act(m, m.coordinator ? 'demote' : 'promote', m.coordinator ? 'Remove as coordinator' : 'Make coordinator')}${act(m, 'suspend', 'Suspend')}`}
         ${m.status === 'suspended' && act(m, 'reinstate', 'Reinstate')}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
-        ${act(m, 'password', 'Reset password')}`}</div>
+        ${act(m, 'password', 'Reset password')}`}${act(m, 'address', 'Correct address')}</div>
       ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
     return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
@@ -578,7 +579,7 @@ function go(v) {
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited(); celebrate();
 }
-const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
+const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', address: 'corrected the address of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
 const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); ui.history = {}; draw(); };
 const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history' : `/coordinator/members/${id}/history`).catch(() => null); ui.history[id] = h ?? { failed: true }; draw(); };
@@ -661,7 +662,7 @@ const actions = {
   unremind: async () => { await turnOff(); draw(); toast(S.me.coordinator ? 'This phone no longer tells you about new members and shifts.' : 'This phone no longer reminds you of shifts.'); },
   install: () => showInstall(),
   password: async () => {
-    const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password, at least 10 characters', type: 'password', autocomplete: 'new-password' }] });
+    const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password' }], body: html`<p class="hint">${PASSWORD_HINT}</p>`, check: () => { checkPassword($('#dialog [name=password]').value); } });
     if (r) { await api('/me/password', r); await checkReminders(true); toast('Password changed. Other devices were signed out.'); }
   },
   others: async () => {
@@ -671,7 +672,7 @@ const actions = {
   logout: async () => {
     if (S.duty.me && !await ask({ title: 'Sign out during your patrol?', text: 'This ends your patrol.', ok: 'Sign out', danger: true })) return;
     if (S.duty.me) await api('/duty/end', {});
-    await turnOff(); await api('/logout', {}); clearAndReload();
+    await pause(); await api('/logout', {}); clearAndReload();
   },
   delete: async () => {
     const r = await ask({ title: 'Delete your account?', text: 'This removes your details, shifts, patrols, reports and photos. It cannot be undone.', ok: 'Delete account', danger: true, fields: [{ name: 'password', label: 'Your password', type: 'password', autocomplete: 'current-password' }] });
@@ -689,6 +690,7 @@ const actions = {
   },
   member: async b => {
     const m = ui.members.find(m => m.id === b.dataset.id), what = b.dataset.do, name = `${m.first} ${m.last}`;
+    if (what === 'address') return correctAddress(m, name);
     const sure = { reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members and see addresses and numbers.'],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
     const fields = ['password', 'promote'].includes(what) ? myPassword : [];
@@ -699,6 +701,19 @@ const actions = {
     if (r.password) await ask({ title: 'Temporary password', text: `${r.password}   Give this to ${name}. It works for 3 days, and they must choose their own when they sign in.`, ok: 'Done', cancel: null });
   }
 };
+async function correctAddress(m, name) {
+  setStreets([...new Set(S.area.streets.map(s => s.name))].sort().map(name => ({ name })));
+  const answer = ask({ title: `Correct the address of ${name}`, text: `Streets in ${S.area.name}.`, ok: 'Save', body: streetField(m.house, m.street), check: () => {
+    const house = $('#dialog [name=house]').value.trim(), street = $('#dialog [name=street]').value.trim();
+    return !m.streetListed && street === m.street && house !== m.house ? { street, unlisted: true } : chosenStreet(); // only the house number changes
+  } });
+  if (!m.streetListed) $('#dialog [name=street]').focus(); // opens the list with what comes closest
+  const r = await answer;
+  if (!r) return;
+  await api(`/coordinator/members/${m.id}/address`, r);
+  await loadMembers();
+  toast(`Address saved: ${r.house.trim()} ${r.street}.`);
+}
 function clearAndReload() { ['me', 'outbox'].forEach(k => store.set(k, null)); location.reload(); }
 
 document.addEventListener('click', e => {

@@ -1,4 +1,4 @@
-// The street field at sign-up: a list to choose from while typing, that also finds misspelled names. The chosen street fills in the city and province.
+// The street field at sign-up and where coordinators correct an address: a list to choose from while typing, that also finds misspelled names. The chosen street fills in the city and province.
 import { $, html } from './core.js';
 
 const TYPES = { street: 'street', str: 'street', st: 'street', straat: 'street', avenue: 'avenue', ave: 'avenue', av: 'avenue', laan: 'avenue', road: 'road', rd: 'road', weg: 'road', crescent: 'crescent', cres: 'crescent', cr: 'crescent', singel: 'crescent',
@@ -36,12 +36,12 @@ export function find(typed, streets, city) {
 }
 
 let streets = [], shown = [], at = -1;
-const field = () => $('#gate [name=street]'), list = () => $('#streets'), note = () => $('#street-note');
-export const streetField = () => html`<div class="two narrow streetbox"><label>House no.<input name="house" autocomplete="off" maxlength="40" required></label>
-  <label>Street<input name="street" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="80" placeholder="Type, then choose" role="combobox" aria-expanded="false" aria-controls="streets" aria-autocomplete="list" required></label>
+const field = () => $('#dialog[open] [name=street]') ?? $('#gate [name=street]'), list = () => $('#streets', field().form), note = () => $('#street-note', field().form), dialog = () => !!field().closest('dialog');
+export const streetField = (house = '', street = '') => html`<div class="two narrow streetbox"><label>House no.<input name="house" value="${house}" autocomplete="off" maxlength="40" required></label>
+  <label>Street<input name="street" value="${street}" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="80" placeholder="Type, then choose" role="combobox" aria-expanded="false" aria-controls="streets" aria-autocomplete="list" required></label>
   <ul id="streets" role="listbox" aria-label="Streets" hidden></ul></div><p id="street-note" class="hint" aria-live="polite" hidden></p>`;
 
-const picked = name => $(`#gate [name=${name}]`)?.value;
+const picked = name => $(`[name=${name}]`, field().form)?.value;
 export const noStreets = () => !streets.length;
 /** "list" holds { name, city, province } for every street of every ward. */
 export function setStreets(list) {
@@ -53,17 +53,17 @@ function draw() {
   const f = field(), typed = f.value.trim();
   shown = f.dataset.chosen || f.dataset.other ? [] : find(typed, streets, picked('city')).slice(0, 8); at = -1;
   const other = !f.dataset.chosen && !f.dataset.other && streets.length && typed.length > 2;
-  list().innerHTML = html`${!shown.length && other && html`<li class="none" role="presentation">No street like that. Check the spelling.</li>`}${shown.map((s, i) => html`<li role="option" id="street-${i}" data-street="${i}" aria-selected="false">${s.name}<small>${s.city}, ${s.province}</small></li>`)}${other && html`<li role="option" id="street-other" class="other" data-other aria-selected="false">My street is not in this list</li>`}`;
+  list().innerHTML = html`${!shown.length && other && html`<li class="none" role="presentation">No street like that. Check the spelling.</li>`}${shown.map((s, i) => html`<li role="option" id="street-${i}" data-street="${i}" aria-selected="false">${s.name}${s.city && html`<small>${s.city}, ${s.province}</small>`}</li>`)}${other && html`<li role="option" id="street-other" class="other" data-other aria-selected="false">${dialog() ? 'The' : 'My'} street is not in this list</li>`}`;
   open(shown.length > 0 || !!other); list().scrollTop = 0;
 }
 function open(yes) { list().hidden = !yes; field().setAttribute('aria-expanded', yes); if (!yes) field().removeAttribute('aria-activedescendant'); }
 function choose(s) {
-  const f = field(), province = $('#gate [name=province]'); f.value = s.name; f.dataset.chosen = '1';
-  if (province.value !== s.province) { province.value = s.province; province.dispatchEvent(new Event('change', { bubbles: true })); } // fills the list of cities
-  $('#gate [name=city]').value = s.city;
+  const f = field(), province = $('[name=province]', f.form); f.value = s.name; f.dataset.chosen = '1';
+  if (province && province.value !== s.province) { province.value = s.province; province.dispatchEvent(new Event('change', { bubbles: true })); } // fills the list of cities
+  if (province) $('[name=city]', f.form).value = s.city;
   delete f.dataset.other; note().hidden = true; open(false);
 }
-function other() { const f = field(); f.dataset.other = '1'; delete f.dataset.chosen; note().textContent = 'Check the spelling of your street. A coordinator will check your address.'; note().hidden = false; open(false); }
+function other() { const f = field(); f.dataset.other = '1'; delete f.dataset.chosen; note().textContent = dialog() ? 'Check the spelling. Members keeps showing that this street is not on the map.' : 'Check the spelling of your street. A coordinator will check your address.'; note().hidden = false; open(false); }
 /** Takes a name that was typed in full, also as "eland rd". */
 function settle() {
   const f = field(), typed = fold(f.value).whole, all = streets.filter(s => fold(s.name).whole === typed), here = all.filter(s => s.city === picked('city')), same = here.length ? here : all;
@@ -73,14 +73,14 @@ function settle() {
 export function chosenStreet() {
   const f = field();
   if (!f.dataset.chosen && !f.dataset.other) settle();
-  if (streets.length && !f.dataset.chosen && !f.dataset.other) { f.focus(); draw(); throw new Error('Choose your street from the list.'); }
+  if (streets.length && !f.dataset.chosen && !f.dataset.other) { f.focus(); draw(); throw new Error(`Choose ${dialog() ? 'the' : 'your'} street from the list.`); }
   return { street: f.value.trim(), unlisted: !!f.dataset.other };
 }
 
-const root = $('#gate');
+for (const root of [$('#gate'), $('#dialog')]) {
 root.addEventListener('input', e => { if (e.target.name !== 'street') return; delete e.target.dataset.chosen; delete e.target.dataset.other; note().hidden = true; draw(); });
-root.addEventListener('focusin', e => { if (e.target.name === 'street') { draw(); if (matchMedia('(pointer: coarse)').matches) setTimeout(() => field()?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 300); } }); // room for the list above the keyboard
-root.addEventListener('focusout', e => { if (e.target.name !== 'street') return; if (!e.target.dataset.other && !e.target.dataset.chosen) settle(); open(false); });
+root.addEventListener('focusin', e => { if (e.target.name === 'street') { draw(); if (!dialog() && matchMedia('(pointer: coarse)').matches) setTimeout(() => field()?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 300); } }); // room for the list above the keyboard
+root.addEventListener('focusout', e => { if (e.target.name !== 'street' || e.target !== field()) return; /* not when the dialog has just closed */ if (!e.target.dataset.other && !e.target.dataset.chosen) settle(); open(false); });
 root.addEventListener('mousedown', e => { if (e.target.closest('#streets')) e.preventDefault(); }); // the field keeps the keyboard, so the list stays open
 root.addEventListener('click', e => { const li = e.target.closest('#streets [role=option]'); if (li) li.dataset.street ? choose(shown[li.dataset.street]) : other(); });
 root.addEventListener('change', e => { // another city by hand: the street has to be chosen again, unless that city has it too
@@ -95,5 +95,6 @@ root.addEventListener('keydown', e => {
     items.forEach((x, i) => x.setAttribute('aria-selected', i === at)); items[at]?.scrollIntoView({ block: 'nearest' }); e.target.setAttribute('aria-activedescendant', items[at]?.id ?? '');
   }
   if (e.key === 'Enter' && items[at]) { e.preventDefault(); items[at].click(); }
-  if (e.key === 'Escape') open(false);
+  if (e.key === 'Escape') { e.preventDefault(); open(false); }
 });
+}

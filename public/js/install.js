@@ -32,13 +32,17 @@ box.addEventListener('click', async e => {
 /** The same steps, when someone asks for them. */
 export function showInstall() { draw(); box.showModal(); }
 
+/** Waits for a moment to ask something: never during a patrol, over another message or while someone is typing. */
+export async function quietMoment() {
+  while (document.hidden || S.duty.me || document.querySelector('dialog[open], #report:not([hidden]), #call:not([hidden])') || document.activeElement?.matches('input, textarea, select')) await new Promise(r => setTimeout(r, 2000));
+}
+
 /** Asks at most once a day, and never during a patrol, over another message or while someone is typing. */
 export async function offerInstall() {
   if ((!ios && !android) || installed() || Date.now() - (store.get('installAsked') ?? 0) < 864e5) return;
   for (let i = 0; android && !offer && i < 8; i++) await new Promise(r => setTimeout(r, 500));
   if (offer) store.set('installed', null); // the browser only offers this while the app is not installed
   else if (android && (store.get('installed') || (await navigator.getInstalledRelatedApps?.().catch(() => []))?.length)) return;
-  const busy = () => document.hidden || S.duty.me || document.querySelector('dialog[open], #report:not([hidden]), #call:not([hidden])') || document.activeElement?.matches('input, textarea, select');
-  while (busy()) await new Promise(r => setTimeout(r, 2000));
+  await quietMoment();
   draw(); box.showModal();
 }

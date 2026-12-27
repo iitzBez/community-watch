@@ -427,6 +427,24 @@ const routes = [
     const name = id => { const m = w.user(id); return m && m.area === u.area ? `${m.first} ${m.last}` : null; };
     return w.all('SELECT * FROM audit ORDER BY id DESC LIMIT 200').map(a => ({ at: a.at, what: a.what, by: name(a.by), target: name(a.target) })).filter(a => a.by || a.target).slice(0, 40);
   }],
+  // Corrects a misspelled street or a wrong house number. The member stays in this ward, so the street has to be here, or be marked as not on the map.
+  ['POST', '/api/coordinator/members/:id/address', COORDINATOR, async ({ w, u, p, b }) => {
+    const house = text(b.house), typed = text(b.street), m = w.user(p.id);
+    if (!m || m.area !== u.area) throw notFound();
+    if (!house || house.length > 40 || typed.length < 2 || typed.length > 80) throw new Fail('Enter the house number and street.');
+    const match = area(u).file.streets.find(s => s.name.toLowerCase() === typed.toLowerCase())?.name, street = match ?? typed;
+    if (!match && b.unlisted !== true) throw new Fail('Choose the street from the list.');
+    if (house === m.house && street === m.street) return {};
+    const details = { ...w.people.get(m.id), house, street }, c = await w.columns(m.id, details);
+    const still = w.user(m.id); // both may have changed while the details were being encrypted
+    if (!still || still.area !== u.area || !w.user(u.id)?.coordinator) throw notFound();
+    // The distance was measured to the old street. The member's position is not kept, so it cannot be measured again.
+    w.all('UPDATE users SET house=?, street=?, sealed=?, street_listed=?, gps_distance=CASE WHEN ? THEN gps_distance END WHERE id=?', c.house, c.street, c.sealed, match ? 1 : 0, street === m.street ? 1 : 0, m.id);
+    w.people.set(m.id, details);
+    w.audit(u.id, m.id, 'address');
+    w.send([m.id], 'me');
+    return {};
+  }, 'user'],
   ['POST', '/api/coordinator/members/:id/:action', COORDINATOR, async ({ w, u, p, b }) => {
     if (['password', 'promote'].includes(p.action)) {
       await confirm(w, u, b.password, 'Your own password is wrong.');
