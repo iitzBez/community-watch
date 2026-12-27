@@ -11,24 +11,27 @@ const LOST = 'Your phone cannot reach its notification service right now. Check 
 const within = (work, seconds, message) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new ApiError(message, 0)), seconds * 1000); })]).finally(() => clearTimeout(timer)); };
 
 /** The phone's notification service often never answers the first request, while a second one is answered in seconds. So it is asked again after a while. */
-const subscribe = (pushManager, options) => within(new Promise((yes, no) => {
+const subscribe = (pushManager, options, step) => within(new Promise((yes, no) => {
   let last = 0, done = false;
   const ask = () => {
     if (done) return;
     const turn = ++last;
+    step(`Step 3 of 4: notification service${turn > 1 ? `, try ${turn}` : ''}`);
     pushManager.subscribe(options).then(sub => { done = true; yes(sub); }, e => { if (turn === last) { done = true; no(e); } }); // the end of an earlier request says nothing about the newest
     if (turn < 5) setTimeout(ask, 7000);
   };
   ask();
 }), 40, LOST);
 
-async function register(test) {
+async function register(test, step = () => {}) {
+  step('Step 2 of 4: starting');
   const key = bytes(S.config.pushKey), { pushManager } = await within(navigator.serviceWorker.ready, 15, 'Watch It is still loading on this phone. Close the app, open it again and try once more.');
-  let sub = await pushManager.getSubscription();
-  if (sub && !same(sub.options.applicationServerKey, key)) { await sub.unsubscribe(); sub = null; }
-  sub ??= await subscribe(pushManager, { userVisibleOnly: true, applicationServerKey: key });
+  let sub = await within(pushManager.getSubscription(), 8, LOST).catch(() => null);
+  if (sub && !same(sub.options.applicationServerKey, key)) { await within(sub.unsubscribe(), 8, LOST).catch(() => {}); sub = null; }
+  sub ??= await subscribe(pushManager, { userVisibleOnly: true, applicationServerKey: key }, step);
+  step('Step 4 of 4: sending a test');
   const { endpoint, keys } = sub.toJSON();
-  await api('/me/push', { endpoint, key: keys.p256dh, auth: keys.auth, test });
+  await within(api('/me/push', { endpoint, key: keys.p256dh, auth: keys.auth, test }), 25, 'Watch It did not answer. Check your connection and try again.');
 }
 
 // Lists of members kept on this phone, because more than one account can be used on it. Older versions saved one member, or true.
@@ -51,11 +54,12 @@ export async function checkReminders(send = false) {
   });
 }
 
-/** Must run straight from a tap, or the phone does not show its question. */
-export async function turnOn() {
+/** Must run straight from a tap, or the phone does not show its question. step: shows how far it is, so that a member can tell where it got stuck. */
+export async function turnOn(step) {
+  step('Step 1 of 4: asking your phone');
   const answer = await within(Notification.requestPermission(), 60, 'Your phone is still waiting for an answer. Tap Allow, or allow notifications for Watch It in the settings of your phone, then try again.');
   if (answer !== 'granted') { await checkReminders(); throw new Error(answer === 'denied' ? 'This phone blocks notifications from Watch It. Allow them in its settings, then try again.' : 'Notifications stay off, because they were not allowed.'); }
-  try { await within(register(true), 60, LOST); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
+  try { await register(true, step); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
   remember('reminders', S.me.id);
   await checkReminders();
 }
@@ -77,8 +81,8 @@ export async function offerReminders(changed) {
   no.onclick = () => box.close();
   box.onclose = () => { remember(asked, id); if (S.me?.status === 'active') remember('remindersAsked', id); }; // approved while this was open: not twice in a row
   yes.onclick = async () => {
-    yes.disabled = true; yes.textContent = 'One moment'; problem.hidden = true;
-    try { await turnOn(); box.close(); toast('Notifications are on. A test notification is on its way.'); }
+    yes.disabled = true; problem.hidden = true;
+    try { await turnOn(text => { yes.textContent = text; }); box.close(); toast('Notifications are on. A test notification is on its way.'); }
     catch (e) { problem.textContent = e.message; problem.hidden = false; yes.disabled = false; yes.textContent = 'Try again'; no.textContent = 'Close'; }
     changed();
   };

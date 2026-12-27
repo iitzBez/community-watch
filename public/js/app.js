@@ -765,7 +765,7 @@ const actions = {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }
   },
-  remind: async b => { b.textContent = 'One moment'; drawn = ''; try { await turnOn(); toast(`${S.me.coordinator ? 'Notifications' : 'Reminders'} are on. A test notification is on its way.`); } finally { draw(); } },
+  remind: async () => { drawn = ''; try { await turnOn(text => { const b = $('[data-act=remind]'); if (b) b.textContent = text; }); toast(`${S.me.coordinator ? 'Notifications' : 'Reminders'} are on. A test notification is on its way.`); } finally { draw(); } },
   unremind: async () => { await turnOff(); draw(); toast(S.me.coordinator ? 'This phone no longer tells you about new members and shifts.' : 'This phone no longer reminds you of shifts.'); },
   install: () => showInstall(),
   password: async () => {

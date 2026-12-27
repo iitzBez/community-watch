@@ -112,7 +112,7 @@ root.addEventListener('click', e => {
   if (act === 'signin') { gateBack(); if (history.state?.gate) { leaving = true; history.back(); } }
   if (act === 'logout') busy(b, async () => { await pause(); await api('/logout', {}); store.set('me', null); S.me = null; redraw(); });
   if (act === 'install') showInstall();
-  if (act === 'notify') busy(b, async () => { b.textContent = 'One moment'; try { await turnOn(); toast('Notifications are on. A test notification is on its way.'); } finally { note(); } });
+  if (act === 'notify') busy(b, async () => { try { await turnOn(text => { b.textContent = text; }); toast('Notifications are on. A test notification is on its way.'); } finally { note(); } });
   if (act === 'verify') busy(b, async () => {
     const p = $('#gate-status');
     p.textContent = 'Finding your location. This can take up to 15 seconds.';
