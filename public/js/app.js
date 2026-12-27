@@ -50,7 +50,7 @@ export async function enter() {
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; under = old.up ?? []; }
-  const [hash, ward] = location.hash.split('=');
+  const { hash } = location;
   if (['#approvals', '#away'].includes(hash)) {
     if (hash === '#away') showAway(); // opened with a tap on the notification about a new member
     history.replaceState(history.state, '', '/');
@@ -62,7 +62,6 @@ export async function enter() {
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
-  if (ward && S.view === 'coordinator') await showWard(ward).catch(e => toast(e.message, 'bad'));
   ui.ready = true; checkInFirst(true); draw(); celebrate();
   checkReminders(true).then(() => { draw(); return offerReminders(draw); });
   if (!visiting()) zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
@@ -120,8 +119,7 @@ async function connect() {
   hub.on('duty', loadDuty);
   hub.on('bookings', loadBookings);
   hub.on('waiting', async (name, ward) => {
-    const other = ward !== S.home.id && S.config.areas.find(a => a.id === ward);
-    if (S.reminders !== 'on') toast(`${name} is waiting for approval${other ? ` in ${other.name}` : ''}.`); // otherwise the notification says so
+    if (S.reminders !== 'on' && ward === S.home.id) toast(`${name} is waiting for approval.`); // otherwise the notification says so. For another ward that is on the screen only the list changes.
     if (S.view === 'coordinator' && ward === S.area.id) { ui.members = await api('/coordinator/members').catch(() => ui.members); draw(); }
   });
   hub.on('me', async () => { const old = S.me; S.me = await api('/me'); moved(old); store.set('me', S.me); if (!S.me.coordinator) S.live = false; await enter(); if (joined) await loadDuty(); }); // which positions someone may see can have changed
@@ -136,7 +134,7 @@ async function connect() {
     const here = ward === S.area.id;
     if (here) await loadIncidents();
     const i = (here ? S.incidents : isNew ? await api('/incidents', undefined, { ward }) : []).find(i => i.token === token), other = !here && S.config.areas.find(a => a.id === ward); // an SOS at home is heard while another ward is on the screen
-    if (isNew && i && by !== S.me.id) {
+    if (isNew && i && by !== S.me.id && ward === S.home.id) { // an alert is only for people of that ward, also while a coordinator has another one on the screen
       navigator.vibrate?.([400, 150, 400]); beep([[880, .2], [0, .08], [880, .2], [0, .08], [1175, .35]]);
       toast(`${other ? `${other.name}: ` : ''}${i.typeName}${section(i.section) ? ` in ${section(i.section).name}` : ''}. Reported by ${i.by}.`, 'alarm', canGo(i) && !pocketOpen() && { label: 'Take me there', run: () => takeMeThere(i) });
     }
@@ -144,7 +142,7 @@ async function connect() {
   hub.on('issues', async (isNew, id) => {
     await loadIssues();
     const i = isNew && Array.isArray(ui.issues) && ui.issues.find(i => i.id === id);
-    if (i && !i.mine) toast(`New known issue${i.title ? `: ${i.title}` : ''}. See Community.`);
+    if (i && !i.mine && !visiting()) toast(`New known issue${i.title ? `: ${i.title}` : ''}. See Community.`);
   });
   const online = on => { S.online = on; draw(); };
   hub.onreconnecting(() => online(false));
@@ -361,7 +359,7 @@ const views = {
     const slots = (ui.slots ?? []).filter(s => s.start + SLOT > now());
     return html`<h1>Shifts</h1>
       ${list.length > 0 && !visiting() && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}${weatherLine(s.start, s.end)}
-        <div class="row"><button class="quiet small" data-act="calendar" data-start="${s.start}">${icon('shifts')} Add to calendar</button><button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></div></div></li>`)}</ul>${credit()}${reminderNote()}`}
+        <div class="row"><button class="quiet small" data-act="calendar" data-start="${s.start}">${icon('shifts')} Add to calendar</button><button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></div></div></li>`)}</ul>${reminderNote()}`}
       ${visiting() ? html`<h2>Booked in ${S.area.name}</h2><p>You can see who walks when. Shifts can only be booked in your own ward.</p>` : html`<h2>Book a shift</h2><p>Tap every half hour you want. You can check in 15 minutes early.</p>`}
       <p class="label">Section in ${S.area.name}</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
@@ -435,7 +433,7 @@ const views = {
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
       <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, with members of that section and coordinators. It is never stored.</p>
-      <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
+      <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>${credit()}`;
   },
 
   // ------------------------------------------------------------ coordinator
@@ -872,7 +870,6 @@ function drawTestBar() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { goHome(); under = []; S.section = null; go('map'); drawMap(); } // a tap on a reminder
-    const [kind, ward] = String(e.data).split(' ');
-    if (['approval', 'away'].includes(kind) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (kind === 'away') showAway(); under = [PROFILE]; go('coordinator'); showWard(ward ?? S.home.id).catch(e => toast(e.message, 'bad')); } });
+    if (['approval', 'away'].includes(e.data) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (e.data === 'away') showAway(); goHome(); under = [PROFILE]; go('coordinator'); } });
 }
 boot();

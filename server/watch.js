@@ -255,8 +255,7 @@ export class Watch extends DurableObject {
     this.sendArea(d.area, 'duty');
   }
 
-  /** Of one ward, or of all wards. */
-  coordinators(area = null) { return this.all("SELECT id FROM users WHERE (area=? OR ? IS NULL) AND coordinator=1 AND status='active'", area, area).map(u => u.id); }
+  coordinators(area) { return this.all("SELECT id FROM users WHERE area=? AND coordinator=1 AND status='active'", area).map(u => u.id); }
 
   /** Shows a patroller's position to members of the same section and to the ward's coordinators and others who are looking at it, and notes the streets passed. Ignored when off duty. */
   move(user, lat, lon, accuracy) {

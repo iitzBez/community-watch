@@ -60,9 +60,9 @@ function weatherFor(from, to) {
 /** One line with the weather between two times, or nothing when it is not known. With advice, a warning follows when storms are possible. */
 export function weatherLine(from, to, advice) {
   const w = weatherFor(Math.max(from, Math.min(now(), to - 1)), to);
-  return w && html`<p class="wx ${w.storm ? 'storm' : ''}">${icon(w.picture)}<span>${w.text}</span></p>${advice && html`${w.storm && html`<p class="wxwarn"><b>Storm warning.</b> If you hear thunder, go indoors and wait until 30 minutes after the last thunder.</p>`}${credit()}`}`;
+  return w && html`<p class="wx ${w.storm ? 'storm' : ''}">${icon(w.picture)}<span>${w.text}</span></p>${advice && html`${w.storm && html`<p class="wxwarn"><b>Storm warning.</b> If you hear thunder, go indoors and wait until 30 minutes after the last thunder.</p>`}`}`;
 }
 /** For someone who is out already: only a storm is worth the space. */
 export const stormLine = to => to > now() && weatherFor(now(), to)?.storm && weatherLine(now(), to, true);
-/** Asked for by the licence, next to the weather. */
-export const credit = () => S.weather?.hours && html`<p class="credit"><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>`;
+/** The licence of the weather data asks for this. It is at the bottom of the profile. */
+export const credit = () => html`<p class="credit"><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>`;
