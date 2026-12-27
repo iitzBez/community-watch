@@ -24,7 +24,7 @@ export function closePocket() {
 function draw() {
   const put = (sel, text) => { const p = $(sel, el); if (p.textContent !== text) p.textContent = text; };
   put('.clock', time(now()));
-  put('.state', S.online ? `On patrol until ${time(S.duty.me?.ends ?? now())}. Your location is shared.` : 'No connection. Trying again.');
+  put('.state', S.online ? S.duty.me?.shiftEnds <= now() ? `Your shift has ended. Your location is shared until ${time(S.duty.me.ends)}.` : `On patrol until ${time(S.duty.me?.shiftEnds ?? now())}. Your location is shared.` : 'No connection. Trying again.');
   put('.warning', screenOn() ? '' : 'Your phone may still turn its screen off. Switch off battery saver.');
   const step = Math.floor(now() / 60) % 5 - 2; // moves a little every minute, so nothing burns into the screen
   el.firstChild.style.transform = `translate(${step * 6}px, ${step * 14}px)`;

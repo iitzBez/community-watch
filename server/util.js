@@ -1,5 +1,7 @@
 // Small helpers shared by the server files. Times are Unix seconds; South Africa is UTC+2 all year.
-export const SLOT = 3600, DAY = 86400, OFFSET = 7200;
+export const SLOT = 1800; // bookings are per half hour
+export const EARLY = 15 * 60, GRACE = 15 * 60; // check-in opens this long before a shift, and a patrol may run on this long after it. Keep in step with core.js
+export const DAY = 86400, OFFSET = 7200;
 export const now = () => Math.floor(Date.now() / 1000);
 export const slotOf = t => t - t % SLOT;
 /** Midnight in South Africa at the start of the day that contains t. */

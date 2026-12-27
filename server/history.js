@@ -1,6 +1,6 @@
 // What a member has done since joining: finished patrols and booked hours that were missed. For the member's own profile and for the coordinators of the ward.
 import { areas } from './areas.js';
-import { now, SLOT } from './util.js';
+import { now, slotOf, SLOT, EARLY } from './util.js';
 
 const LISTED = 200; // the totals always cover everything
 const label = s => s.part ? `${s.name} (${s.part})` : s.name;
@@ -22,12 +22,24 @@ export function addStreets(w) {
 export function history(w, u) {
   const at = id => { const s = areas.get(u.area).sections.get(id); return { section: s ? id : null, name: s?.name ?? 'A former section' }; };
   const patrols = w.all('SELECT * FROM patrols WHERE user_id=? AND ended IS NOT NULL ORDER BY started DESC', u.id);
-  // An hour counts as completed when the member was checked in at some time during it. The hour that is busy now does not count yet.
+  // A half hour counts as completed when the member was checked in at some time during it. The one that is busy now does not count yet.
+  // Bookings from the time when they were per hour count for that whole hour.
   const booked = w.all(`SELECT b.section_id, b.start, EXISTS(SELECT 1 FROM patrols p WHERE p.user_id=b.user_id AND p.section_id=b.section_id
-      AND p.started<b.start+${SLOT} AND COALESCE(p.ended,p.ends)>b.start) kept FROM bookings b WHERE b.user_id=? AND b.start<=? ORDER BY b.start`, u.id, now() - SLOT);
+      AND p.started<COALESCE(b.hour+3600,b.start+${SLOT}) AND COALESCE(p.ended,p.ends)>COALESCE(b.hour,b.start)) kept FROM bookings b WHERE b.user_id=? AND b.start<=? ORDER BY b.start`, u.id, now() - SLOT);
+  const starts = new Set(w.all('SELECT section_id, start FROM bookings WHERE user_id=?', u.id).map(b => `${b.section_id} ${b.start}`));
+  /** The whole shift that a patrol belongs to, also when the member came late or left early. */
+  const shift = p => {
+    const has = t => starts.has(`${p.section_id} ${t}`), last = Math.max(p.ended - 1, p.started + EARLY);
+    let from = slotOf(p.started);
+    while (from <= last && !has(from)) from += SLOT;
+    if (from > last) return null;
+    let to = from + SLOT;
+    while (has(from - SLOT)) from -= SLOT;
+    while (has(to)) to += SLOT;
+    return [from, to];
+  };
   const list = patrols.slice(0, LISTED).map(p => {
-    const hours = w.all('SELECT start FROM bookings WHERE user_id=? AND section_id=? AND start<? AND start>? ORDER BY start', u.id, p.section_id, p.ended, p.started - SLOT);
-    return { ...at(p.section_id), from: p.started, to: p.ended, booked: hours.length ? [hours[0].start, hours.at(-1).start + SLOT] : null,
+    return { ...at(p.section_id), from: p.started, to: p.ended, booked: shift(p),
       walked: p.streets_walked, total: p.streets_total, streets: p.streets ? JSON.parse(p.streets) : null, note: p.note };
   });
   const missed = [];
@@ -37,5 +49,5 @@ export function history(w, u) {
     if (before?.id === b.section_id && before.to === b.start) before.to += SLOT; else missed.push({ id: b.section_id, ...at(b.section_id), from: b.start, to: b.start + SLOT, missed: true });
   }
   return { joined: u.created, patrols: patrols.length, seconds: patrols.reduce((sum, p) => sum + p.ended - p.started, 0), streets: patrols.reduce((sum, p) => sum + (p.streets_walked ?? 0), 0),
-    booked: booked.length, kept: booked.filter(b => b.kept).length, list: [...list, ...missed.slice(-LISTED)].sort((a, b) => b.from - a.from), more: patrols.length > LISTED };
+    booked: booked.length * SLOT / 3600, kept: booked.filter(b => b.kept).length * SLOT / 3600, list: [...list, ...missed.slice(-LISTED)].sort((a, b) => b.from - a.from), more: patrols.length > LISTED };
 }

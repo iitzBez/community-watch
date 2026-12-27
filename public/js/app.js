@@ -1,4 +1,4 @@
-import { S, $, html, icon, api, store, toast, ask, busy, now, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
+import { S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
 import { initMap, drawMap, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
@@ -120,7 +120,7 @@ async function loadDuty() {
   [S.duty] = await Promise.all([api('/duty'), loadStats()]);
   following(!!S.duty.me);
   if (before && !S.duty.me) {
-    if (before.ends - now() < 60) S.bookings = S.bookings.filter(b => b.start + 3600 > before.ends); // the shift is over, also on a phone whose clock is a little behind
+    if (before.shiftEnds - now() < 60) S.bookings = S.bookings.filter(b => b.start + SLOT > before.shiftEnds); // the shift is over, also on a phone whose clock is a little behind
     ui.log = {}; checkInFirst(); toast('Your patrol has ended. Your location is no longer shared.');
     loadMe();
   }
@@ -214,20 +214,22 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ================================================================ drawing
-const currentBooking = () => S.bookings.find(b => b.start <= now() && b.start + 3600 > now());
-/** On opening the app during a booked shift the map shows the check-in card, not a section that was looked at earlier. */
+const currentBooking = () => S.bookings.find(b => b.start - EARLY <= now() && b.start + SLOT > now());
+const length = slots => { const h = Math.floor(slots / 2), half = slots % 2; return !h ? '30 min' : half ? `${h} h 30 min` : plural(h, 'hour'); };
+const until = p => now() < p.shiftEnds ? `until ${time(p.shiftEnds)}` : 'finishing now';
+/** On opening the app when it is time to check in, the map shows the check-in card, not a section that was looked at earlier. */
 function checkInFirst(starting) {
   if (S.view !== 'map' || S.duty.me || !currentBooking() || !S.section || S.choosing && !starting) return;
   S.section = null; S.choosing = false;
   history.replaceState(here = { ...here, section: null, choosing: false }, '');
   draw(); drawMap();
 }
-/** Joins back-to-back booked hours into shifts. One that is over is left out, even before the list is loaded again. */
+/** Joins back-to-back bookings into shifts. One that is over is left out, even before the list is loaded again. */
 function shifts() {
   const out = [];
   for (const b of S.bookings) {
     const s = out.at(-1);
-    if (s && s.section === b.section && s.end === b.start) { s.end += 3600; s.ids.push(b.id); } else out.push({ section: b.section, start: b.start, end: b.start + 3600, ids: [b.id] });
+    if (s && s.section === b.section && s.end === b.start) { s.end += SLOT; s.ids.push(b.id); } else if (b.start + SLOT > now()) out.push({ section: b.section, start: b.start, end: b.start + SLOT, ids: [b.id] });
   }
   return out.filter(s => s.end > now());
 }
@@ -275,14 +277,14 @@ const views = {
     if (S.section && S.section !== S.duty.me?.section) return html`${top}${sectionCard(S.section)}`;
     if (S.duty.me) return html`${top}${patrolCard()}`;
     const s = shifts()[0], cur = currentBooking();
-    if (cur) return html`${top}<section class="card"><h1>Your shift has started</h1><p>${tag(cur.section)} ${section(cur.section).name}, until ${time(s.end)}</p>
-      <p>Go to your section, then check in. Your phone sends its location once to prove you are there.</p>
+    if (cur) return html`${top}<section class="card"><h1>${cur.start > now() ? `Your shift starts at ${time(cur.start)}` : 'Your shift has started'}</h1><p>${tag(cur.section)} ${section(cur.section).name}, until ${time(s.end)}</p>
+      <p>${cur.start > now() ? 'You can check in already, once you are in your section.' : 'Go to your section, then check in.'} Your phone sends its location once to prove you are there.</p>
       <button class="primary big" data-act="checkin">${icon('locate')} Check in</button><button class="quiet big" data-act="pick" data-id="${cur.section}">Show my section</button></section>`;
     if (s) return html`${top}<section class="card"><h1>Next shift in ${left(s.start)}</h1><p>${tag(s.section)} ${section(s.section).name}<br>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</p>
       <button class="primary big" data-act="pick" data-id="${s.section}">Show my section</button>${reminderNote()}</section>`;
     if (!ui.ready) return html`${top}<section class="card"><p>Loading your shifts</p></section>`;
     return html`${top}<section class="card"><h1>${S.me.sections.length ? 'No shifts booked' : 'Choose a section to walk'}</h1>
-      <p>${S.me.sections.length ? 'Pick an hour that suits you.' : `Tap a number on the map. ${S.area.name} has ${S.area.sections.length} sections, each about 2 km on foot.`}</p>
+      <p>${S.me.sections.length ? 'Pick a time that suits you.' : `Tap a number on the map. ${S.area.name} has ${S.area.sections.length} sections, each about 2 km on foot.`}</p>
       ${S.me.sections.length > 0 && html`<button class="primary big" data-go="shifts">Book a shift</button>`}</section>`;
   },
 
@@ -290,20 +292,20 @@ const views = {
   shifts() {
     const id = shiftSection(), list = shifts(), picked = ui.picked.size;
     const start = Date.parse(`${iso(now())}T12:00:00+02:00`) / 1000;
-    const slots = (ui.slots ?? []).filter(s => s.start + 3600 > now());
+    const slots = (ui.slots ?? []).filter(s => s.start + SLOT > now());
     return html`<h1>Shifts</h1>
       ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}</div>
         <button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></li>`)}</ul>${reminderNote()}`}
-      <h2>Book a shift</h2>
+      <h2>Book a shift</h2><p>Tap every half hour you want. You can check in 15 minutes early.</p>
       <p class="label">Section in ${S.area.name}</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
       ${ui.slots ? html`<ul class="slots">${slots.map(s => {
         const own = s.people.find(p => p.me), full = !own && s.people.length >= S.config.maxPerSlot, busyElsewhere = !own && S.bookings.some(b => b.start === s.start);
-        return html`<li><button data-act="slot" data-start="${s.start}" aria-pressed="${String(ui.picked.has(s.start))}" ${own || full || busyElsewhere ? 'disabled' : ''} class="${own ? 'own' : ''}">
+        return html`<li class="${s.start % 3600 ? 'right' : ''}"><button data-act="slot" data-start="${s.start}" aria-pressed="${String(ui.picked.has(s.start))}" ${own || full || busyElsewhere ? 'disabled' : ''} class="${own ? 'own' : ''}">
           <b>${time(s.start)}</b><span>${s.people.length ? s.people.map((p, i) => html`${i > 0 && ', '}${who(p.me ? { ...p, name: 'You' } : p)}`) : 'Nobody yet'}</span>
           <em>${own ? 'Booked' : full ? 'Full' : busyElsewhere ? 'You are in another section' : s.people.length === 1 ? 'Needs a partner' : ''}</em></button></li>`;
       })}</ul>` : html`<p>Loading</p>`}
-      ${picked > 0 && html`<div class="sticky"><button class="primary big" data-act="book">Book ${plural(picked, 'hour')}</button></div>`}`;
+      ${picked > 0 && html`<div class="sticky"><button class="primary big" data-act="book">Book ${length(picked)}</button></div>`}`;
   },
 
   // ------------------------------------------------------------ choose a section to book
@@ -433,7 +435,7 @@ function liveCard() {
   const out = [...S.duty.people].sort((a, b) => section(a.section).number - section(b.section).number || a.name.localeCompare(b.name));
   const row = p => {
     const at = S.duty.positions.find(x => x.user === p.user), old = at && now() - at.position.at > 60;
-    return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${who(p)}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, until ${time(p.ends)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
+    return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${who(p)}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, ${until(p)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
       <em class="${!at ? 'none' : old ? 'old' : 'live'}">${!at ? 'No location yet' : old ? ago(at.position.at) : 'Live'}</em></button></li>`;
   };
   return html`<section class="card live"><header><h1><small>${S.area.name}</small>Live patrols</h1><button class="iconbtn" data-act="unlive" aria-label="Close">${icon('close')}</button></header>
@@ -481,21 +483,21 @@ function historyOf(id) {
   const minutes = Math.round(h.seconds / 60), stat = (n, text) => html`<div><b>${n}</b><span>${text}</span></div>`;
   return html`<div class="stats">${stat(h.patrols, h.patrols === 1 ? 'patrol completed' : 'patrols completed')}${stat(minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`, 'on patrol')}${stat(h.booked ? `${h.kept} of ${h.booked}` : '0', 'booked hours completed')}${stat(h.streets, h.streets === 1 ? 'street walked' : 'streets walked')}</div>
     <p class="meta">Joined: ${date(h.joined)}</p>
-    ${h.list.length > 0 && html`<details class="past" id="h-${id}"><summary>Dates, times and streets</summary><ul class="list">${h.list.map(p => html`<li>${p.section && tag(p.section)}<div><b>${date(p.from)}</b><br>${p.missed ? html`<span class="warn">Booked ${span(p.from, p.to)}, did not check in</span><small>${p.name}</small>` : html`${span(p.from, p.to)}, ${p.name}
+    ${h.list.length > 0 && html`<details class="past" id="h-${id}"><summary>Dates, times and streets</summary><ul class="list">${h.list.map(p => html`<li>${p.section && tag(p.section)}<div><b>${date(p.from)}</b><br>${p.missed ? html`<span class="warn">Booked ${span(p.from, p.to)}, not on patrol</span><small>${p.name}</small>` : html`${span(p.from, p.to)}, ${p.name}
       <small>${p.booked ? `Booked ${span(...p.booked)}. ` : ''}${p.walked} of ${plural(p.total, 'street')} walked${p.streets?.length ? `: ${p.streets.join(', ')}` : ''}.${p.walked > 0 && !p.streets ? ' The street names were not kept yet.' : ''}</small>${p.note && html`<small class="text">Note: ${p.note}</small>`}`}</div></li>`)}</ul>${h.more && html`<p class="meta">Only the latest 200 patrols are listed. The totals cover all of them.</p>`}</details>`}`;
 }
 
 function patrolCard() {
   const d = S.duty.me, streets = streetsOf(d.section), done = streets.filter(s => (S.duty.coverage?.[s.id] ?? 0) >= 60).length;
   const partners = S.duty.people.filter(p => p.section === d.section && p.user !== S.me.id);
-  return html`<section class="card onduty"><h1>On patrol until ${time(d.ends)}</h1><p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? html`With ${partners.map((p, i) => html`${i > 0 && ', '}${who(p)}`)}.` : 'You are alone in this section.'}</p>
+  return html`<section class="card onduty"><h1>${now() < d.shiftEnds ? `On patrol until ${time(d.shiftEnds)}` : `Your shift ended at ${time(d.shiftEnds)}`}</h1>${now() >= d.shiftEnds && html`<p>Still walking? Finish your round. The patrol stops by itself at ${time(d.ends)}.</p>`}<p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? html`With ${partners.map((p, i) => html`${i > 0 && ', '}${who(p)}`)}.` : 'You are alone in this section.'}</p>
     <div class="radio"><button id="ptt" class="${pttClass()}">${icon('mic')}<div><span>${pttText()}</span><small id="radio-status" aria-live="polite">${radioStatus()}</small></div></button>${channelSwitch()}</div>
     <div class="trio"><button class="outline" data-act="calllist">${icon('phone')}Call</button><button class="outline" data-act="pocket">${icon('lock')}Pocket mode</button><button class="outline" data-act="end">${icon('close')}End patrol</button></div>
     <p class="small">Use pocket mode, not the lock button.</p>
     <details><summary>Streets</summary><ul class="streets">${streets.map(s => { const c = S.duty.coverage?.[s.id] ?? 0; return html`<li><span>${streetName(s)}</span><meter min="0" max="100" value="${c}" aria-label="${streetName(s)}"></meter><span>${c >= 60 ? 'Walked' : `${c}%`}</span></li>`; })}</ul></details></section>`;
 }
 const channelSwitch = () => html`<div class="switch" role="group" aria-label="Channel">${[['section', 'My section'], ['all', 'All patrols']].map(([k, v]) => html`<button data-act="channel" data-id="${k}" aria-pressed="${String(radio.channel === k)}">${v}</button>`)}</div>`;
-const callRow = p => html`<li>${tag(p.section)}<div><b>${who(p)}</b><br>Until ${time(p.ends)}</div><button class="primary small" data-act="dial" data-id="${p.user}" aria-label="Call ${p.name}">${icon('phone')} Call</button></li>`;
+const callRow = p => html`<li>${tag(p.section)}<div><b>${who(p)}</b><br>${until(p).replace(/^./, c => c.toUpperCase())}</div><button class="primary small" data-act="dial" data-id="${p.user}" aria-label="Call ${p.name}">${icon('phone')} Call</button></li>`;
 /** Everyone on patrol, own section first, over the map. Kept up to date while it is open. */
 function drawCallList() {
   if (!ui.calling) return;
@@ -620,10 +622,10 @@ const actions = {
   slot: b => { const t = +b.dataset.start; ui.picked.has(t) ? ui.picked.delete(t) : ui.picked.add(t); draw(); },
   book: async () => {
     const starts = [...ui.picked].sort(), id = shiftSection();
-    try { await api('/bookings', { section: id, starts }); ui.picked.clear(); toast(`Booked ${plural(starts.length, 'hour')} in ${section(id).name}.`); } finally { await loadBookings(); }
+    try { await api('/bookings', { section: id, starts }); ui.picked.clear(); toast(`Booked ${length(starts.length)} in ${section(id).name}.`); } finally { await loadBookings(); }
   },
   cancel: async b => {
-    if (!await ask({ title: 'Cancel this shift?', text: 'The hours open up for someone else.', ok: 'Cancel shift', cancel: 'Keep it', danger: true })) return;
+    if (!await ask({ title: 'Cancel this shift?', text: 'The time opens up for someone else.', ok: 'Cancel shift', cancel: 'Keep it', danger: true })) return;
     try { for (const id of b.dataset.ids.split(',')) await api(`/bookings/${id}`, undefined, { method: 'DELETE' }); } finally { await loadBookings(); }
   },
   checkin: async b => {

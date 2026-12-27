@@ -6,7 +6,7 @@ import * as push from './push.js';
 import { history } from './history.js';
 import { badge, leaderboard } from './badges.js';
 import * as issues from './issues.js';
-import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
+import { Fail, SLOT, EARLY, GRACE, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
 const MAX_REPORTS = 40, MAX_PHOTOS = 80;      // per member per day, so one account cannot flood the watch or fill the storage
@@ -54,23 +54,25 @@ const known = (u, section) => { if (!area(u).sections.has(section)) throw notFou
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
 const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), patrols: u.walks, badge: badge(u.walks),
   telegram: u.status === 'active' && !u.temp ? telegram.group(w, u.area)?.title ?? null : null }); // where reports go
-const dutyDto = (w, d) => ({ user: d.patrol.user_id, name: d.name, badge: w.badge(d.patrol.user_id), section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends });
+const dutyDto = (w, d) => ({ user: d.patrol.user_id, name: d.name, badge: w.badge(d.patrol.user_id), section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends, shiftEnds: d.patrol.ends - GRACE });
 function goodFix(w, f) {
   if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
   if (f.accuracy > setting(w, 'MAX_GPS_ACCURACY_METRES')) throw new Fail(`Your GPS is only accurate to ${Math.round(f.accuracy)} m. Go outside, wait a few seconds and try again.`);
   return f;
 }
 
-/** End of the unbroken run of booked hours in this section that includes the given slot. */
+/** When a patrol stops by itself: a while after the unbroken run of bookings in this section that includes the given slot. */
 function runEnd(w, user, section, slot) {
   const starts = new Set(w.all('SELECT start FROM bookings WHERE user_id=? AND section_id=? AND start>=?', user, section, slot).map(b => b.start));
   while (starts.has(slot)) slot += SLOT;
-  return slot;
+  return slot + GRACE;
 }
-/** Keeps a running patrol's end time in step when the member books or cancels a following hour. */
+/** Keeps a running patrol's end time in step when the member books or cancels a following half hour. */
 function updateEnd(w, user) {
-  const d = w.onDuty(user), ends = d && runEnd(w, user, d.patrol.section_id, slotOf(now()));
-  if (d && ends > now()) w.setEnds(user, ends);
+  const d = w.onDuty(user);
+  // The shift is the one that is busy, or the one that is about to start. After the shift nothing changes, unless the current half hour is booked as well.
+  const slot = d && [slotOf(now()), slotOf(now() + EARLY)].find(s => w.one('SELECT 1 FROM bookings WHERE user_id=? AND section_id=? AND start=?', user, d.patrol.section_id, s));
+  if (slot) w.setEnds(user, runEnd(w, user, d.patrol.section_id, slot));
 }
 
 function imageType(b) {
@@ -226,7 +228,7 @@ const routes = [
     const booked = count('SELECT section_id id, COUNT(DISTINCT start) n FROM bookings WHERE start>=? AND start<? GROUP BY section_id', slotOf(now()), now() + DAY);
     const walked = count('SELECT street_id id, at n FROM walked'), mine = new Set(mySections(w, u.id)), duty = w.patrolling(u.area);
     return {
-      sections: area(u).file.sections.map(({ id }) => ({ id, members: members.get(id) ?? 0, bookedHours: booked.get(id) ?? 0, onDuty: duty.filter(d => d.patrol.section_id === id).length, mine: mine.has(id) })),
+      sections: area(u).file.sections.map(({ id }) => ({ id, members: members.get(id) ?? 0, bookedHours: (booked.get(id) ?? 0) * SLOT / 3600, onDuty: duty.filter(d => d.patrol.section_id === id).length, mine: mine.has(id) })),
       walked: Object.fromEntries(area(u).file.streets.filter(s => walked.has(s.id)).map(s => [s.id, walked.get(s.id)]))
     };
   }],
@@ -243,9 +245,9 @@ const routes = [
     known(u, p.id);
     if (!Number.isFinite(from)) throw new Fail('Choose a day.');
     const rows = w.all(`SELECT b.id, b.start, b.user_id, u.walks, EXISTS(SELECT 1 FROM patrols p WHERE p.user_id=b.user_id AND p.section_id=b.section_id
-        AND p.started<b.start+3600 AND COALESCE(p.ended,p.ends)>b.start) checked_in
+        AND p.started<b.start+${SLOT} AND COALESCE(p.ended,p.ends)>b.start) checked_in
       FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.section_id=? AND b.start>=? AND b.start<? AND u.status='active' ORDER BY b.id`, p.id, from, from + DAY);
-    return Array.from({ length: 24 }, (_, h) => from + h * SLOT).map(start => ({
+    return Array.from({ length: DAY / SLOT }, (_, i) => from + i * SLOT).map(start => ({
       start, people: rows.filter(r => r.start === start).map(r => ({ booking: r.id, name: w.name(r.user_id), badge: badge(r.walks), me: r.user_id === u.id, checkedIn: !!r.checked_in }))
     }));
   }],
@@ -261,14 +263,14 @@ const routes = [
   ['GET', '/api/bookings', ACTIVE, ({ w, u }) => w.all('SELECT id, section_id section, start FROM bookings WHERE user_id=? AND start>? ORDER BY start', u.id, now() - SLOT)],
   ['POST', '/api/bookings', ACTIVE, ({ w, u, b }) => {
     const section = known(u, b.section), starts = Array.isArray(b.starts) ? [...new Set(b.starts)] : [];
-    if (!starts.length || starts.length > 24) throw new Fail('Choose at least one hour.');
+    if (!starts.length || starts.length > DAY / SLOT) throw new Fail('Choose at least one half hour.');
     const limit = startOfDay(now()) + (setting(w, 'BOOKING_DAYS_AHEAD') + 1) * DAY;
-    if (starts.some(s => !Number.isInteger(s) || s % SLOT || s + SLOT <= now() || s >= limit)) throw new Fail('One of those hours can no longer be booked.');
-    w.ctx.storage.transactionSync(() => { // all hours or none
+    if (starts.some(s => !Number.isInteger(s) || s % SLOT || s + SLOT <= now() || s >= limit)) throw new Fail('One of those times can no longer be booked.');
+    w.ctx.storage.transactionSync(() => { // all or none
       w.all('INSERT OR IGNORE INTO members(user_id,section_id) VALUES(?,?)', u.id, section);
       for (const start of starts) {
         if (!w.one('INSERT INTO bookings(user_id,section_id,start) VALUES(?,?,?) ON CONFLICT DO NOTHING RETURNING id', u.id, section, start)) throw new Fail(`You already have a booking at ${hhmm(start)}.`, 409);
-        if (w.one("SELECT COUNT(*) n FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.section_id=? AND b.start=?", section, start).n > setting(w, 'MAX_PER_SLOT')) throw new Fail(`The ${hhmm(start)} hour is full.`, 409);
+        if (w.one("SELECT COUNT(*) n FROM bookings b JOIN users u ON u.id=b.user_id WHERE b.section_id=? AND b.start=?", section, start).n > setting(w, 'MAX_PER_SLOT')) throw new Fail(`${hhmm(start)} to ${hhmm(start + SLOT)} is full.`, 409);
       }
     });
     updateEnd(w, u.id);
@@ -280,7 +282,7 @@ const routes = [
     const booking = w.one('SELECT * FROM bookings WHERE id=? AND user_id=?', Number(p.id) || 0, u.id);
     if (!booking) throw notFound();
     if (booking.start + SLOT <= now()) throw new Fail('This shift is already over.');
-    if (booking.start <= now() && w.onDuty(u.id)?.patrol.section_id === booking.section_id) throw new Fail('You are on patrol now. End the patrol instead.');
+    if (booking.start - EARLY <= now() && w.onDuty(u.id)?.patrol.section_id === booking.section_id) throw new Fail('You are on patrol now. End the patrol instead.');
     w.all('DELETE FROM bookings WHERE id=?', booking.id);
     updateEnd(w, u.id);
     w.sendArea(u.area, 'bookings');
@@ -297,12 +299,13 @@ const routes = [
         .map(d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, position: d.position, walked: w.walked(d) }))
     };
   }],
-  // Check-in: needs a booking for this hour and a GPS position inside the booked section.
+  // Check-in: needs a booking for now or for a shift that starts soon, and a GPS position inside the booked section.
   ['POST', '/api/duty/checkin', ACTIVE, ({ w, u, b }) => {
     if (w.onDuty(u.id)) throw new Fail('You are already checked in.');
-    const booking = w.one('SELECT * FROM bookings WHERE user_id=? AND start=?', u.id, slotOf(now()));
-    if (!booking) throw new Fail('You have no shift booked for this hour. Book it first, then check in.');
-    const f = goodFix(w, b), distance = area(u).distanceToSection(booking.section_id, f.lat, f.lon);
+    const near = w.all('SELECT * FROM bookings WHERE user_id=? AND start>? AND start<=? ORDER BY start', u.id, now() - SLOT, now() + EARLY);
+    if (!near.length) throw new Fail(`You have no shift booked for now. Check-in opens ${EARLY / 60} minutes before a shift.`);
+    // One shift may end while the next one starts in another section: then it is the one where the member is.
+    const f = goodFix(w, b), [{ booking, distance }] = near.map(booking => ({ booking, distance: area(u).distanceToSection(booking.section_id, f.lat, f.lon) })).sort((a, b) => a.distance - b.distance);
     if (distance > setting(w, 'CHECK_IN_MAX_DISTANCE_METRES')) throw new Fail(`You are not in ${area(u).sections.get(booking.section_id).name} yet. The nearest street in your section is ${metres(distance)} away.`);
     w.startPatrol(u, booking.section_id, runEnd(w, u.id, booking.section_id, booking.start));
     w.move(u.id, f.lat, f.lon, f.accuracy);

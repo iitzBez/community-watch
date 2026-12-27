@@ -36,6 +36,7 @@ export const store = {
 
 // ---- time, always shown in South African time
 const tz = 'Africa/Johannesburg';
+export const SLOT = 1800, EARLY = 900, GRACE = 900; // see server/util.js
 const fmt = o => { const f = new Intl.DateTimeFormat('en-ZA', { timeZone: tz, hourCycle: 'h23', ...o }); return t => f.format(new Date(t * 1000)); };
 export const now = () => Date.now() / 1000;
 export const time = fmt({ hour: '2-digit', minute: '2-digit' });

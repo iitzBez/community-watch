@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { areas } from './areas.js';
 import { handle, member } from './api.js';
-import { Fail, DAY, now, randomHex, short, validFix } from './util.js';
+import { Fail, DAY, GRACE, now, randomHex, short, validFix } from './util.js';
 import { unlock, lookup, columns, hashPassword, checkPassword } from './vault.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
@@ -56,6 +56,13 @@ export class Watch extends DurableObject {
     if (!columns.includes('sealed')) this.sql.exec('ALTER TABLE users ADD COLUMN sealed TEXT');
     if (!columns.includes('temp')) this.sql.exec('ALTER TABLE users ADD COLUMN temp INTEGER'); // when a coordinator's temporary password runs out
     if (!this.all('PRAGMA table_info(bookings)').some(c => c.name === 'reminded')) this.sql.exec('ALTER TABLE bookings ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0'); // see push.js
+    // Bookings used to be per hour. Each becomes two half hours; "hour" remembers that, so that the history of the past does not change.
+    if (!this.all('PRAGMA table_info(bookings)').some(c => c.name === 'hour')) {
+      this.sql.exec('ALTER TABLE bookings ADD COLUMN hour INTEGER');
+      this.sql.exec('UPDATE bookings SET hour=start');
+      this.sql.exec('INSERT INTO bookings(user_id,section_id,start,reminded,hour) SELECT user_id,section_id,start+1800,reminded,start FROM bookings');
+      this.all('UPDATE patrols SET ends=ends+? WHERE ended IS NULL AND ends>?', GRACE, now());
+    }
     addStreets(this);
     addWalks(this);
 

@@ -1,6 +1,6 @@
 // Notifications on members' phones, also when the app is closed: the browsers' own Web Push, which is free.
 // Each message is encrypted for one phone (RFC 8291), so Google, Apple or Mozilla pass it on without reading it.
-import { Fail, SLOT, DAY, now, hhmm, short, text } from './util.js';
+import { Fail, SLOT, EARLY, DAY, now, hhmm, short, text } from './util.js';
 import { areas } from './areas.js';
 
 export const SCHEMA = `
@@ -107,7 +107,7 @@ export async function tellCoordinators(w) {
 }
 
 // ---------------------------------------------------------------- shift reminders
-// bookings.reminded: 1 = told beforehand, 2 = told at the start. Back-to-back hours in one section are one shift.
+// bookings.reminded: 1 = told beforehand, 2 = told at the start. Back-to-back bookings in one section are one shift.
 const upcoming = w => w.all(`SELECT b.* FROM bookings b WHERE b.start>? AND b.start<=? AND b.reminded<2 AND EXISTS(SELECT 1 FROM push p JOIN users u ON u.id=p.user_id AND u.stamp=p.stamp WHERE p.user_id=b.user_id AND u.status='active' AND u.temp IS NULL)
   AND NOT EXISTS(SELECT 1 FROM bookings e WHERE e.user_id=b.user_id AND e.section_id=b.section_id AND e.start=b.start-${SLOT}) ORDER BY b.start, b.id`, now() - LATE, now() + 60 * 86400);
 const dueAt = b => b.reminded === 0 && now() < b.start ? b.start - BEFORE : b.start;
@@ -125,7 +125,7 @@ export async function remind(w) {
     let end = b.start; while (w.one('SELECT 1 FROM bookings WHERE user_id=? AND section_id=? AND start=?', b.user_id, b.section_id, end)) end += SLOT;
     const minutes = Math.ceil((b.start - now()) / 60), hours = `${hhmm(b.start)} to ${hhmm(end)}`;
     const message = started ? { title: 'Your shift has started', body: `${section}, ${hours}. Go to your section and check in.` }
-      : { title: `Your shift starts in ${minutes} min`, body: `${section}, ${hours}.` };
+      : { title: `Your shift starts in ${minutes} min`, body: `${section}, ${hours}. ${b.start - now() > EARLY ? `You can check in from ${hhmm(b.start - EARLY)}.` : 'You can check in now.'}` };
     const { retry } = await notify(w, b.user_id, { ...message, tag: 'shift' }, started ? LATE : b.start - now());
     if (retry) { w.all('UPDATE bookings SET reminded=? WHERE id=?', b.reminded, b.id); w.remindAgain = now() + 60; }
   }));

@@ -52,13 +52,13 @@ This uses stand-ins for Cloudflare's features, so it checks the app's own rules,
 | `HOME_MAX_DISTANCE_METRES` | How close to their street a new member must be (150). |
 | `CHECK_IN_MAX_DISTANCE_METRES` | How close to a street in the booked section a check-in must be (80). |
 | `MAX_GPS_ACCURACY_METRES` | GPS readings less precise than this are refused (100). |
-| `MAX_PER_SLOT`, `BOOKING_DAYS_AHEAD` | People per hour in a section (4), and how far ahead can be booked (14 days). |
+| `MAX_PER_SLOT`, `BOOKING_DAYS_AHEAD` | People per half hour in a section (4), and how far ahead can be booked (14 days). |
 
 `TEST_MODE` lets members pretend to be anywhere. Never set it on the live site.
 
 ## How the rules are enforced (on the server)
 
-- **Check-in:** needs a booking for the current hour and a GPS position inside that section.
+- **Check-in:** needs a booking and a GPS position inside that section. Bookings are per half hour. Check-in opens 15 minutes before the shift, and the patrol runs on for up to 15 minutes after it, unless the member ends it (`EARLY` and `GRACE` in `server/util.js` and `public/js/core.js`).
 - **Live location:** accepted only while checked in, sent only to members of that section and to the coordinators of the ward (their Live patrols screen), kept in memory only, and dropped when the patrol ends. Patrols end by themselves when the booked time runs out.
 - **Locked phones:** a website gets no GPS while the screen is off, on Android or iPhone, and there is no permission for it. Pocket mode (`public/js/pocket.js`) keeps the screen on, black and closed to touches. Tracking a locked phone needs a real Android or iPhone app.
 - **Radio and calls:** only between people who are checked in. Both are on the patrol card, so the map stays in view: hold to talk, or tap Call for a list of everyone on patrol. Sound passes through the server, locked by the phones (see End-to-end encryption), and is not recorded.
