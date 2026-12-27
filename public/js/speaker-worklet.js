@@ -2,7 +2,7 @@
 // How much is learned from the connection itself: little on a steady one, more on an uneven one. Some phones also record slightly too little sound; then it is played at the speed at which it really arrives, instead of running dry again and again.
 const RATE = 8000, PIECE = .1, SIZE = RATE * 4;
 class Speaker extends AudioWorkletProcessor {
-  constructor() { super(); this.streams = new Map(); this.hold = .2; this.gaps = 0; this.heard = 0; this.drift = new Map(); this.port.onmessage = e => this.take(e.data); }
+  constructor() { super(); this.streams = new Map(); this.hold = .45; this.gaps = 0; this.heard = 0; this.drift = new Map(); this.port.onmessage = e => this.take(e.data); }
   take({ stream, turn, n, data, end, clear }) {
     if (stream === 'check') { this.port.postMessage({ check: { gaps: this.gaps, hold: this.hold, heard: this.heard, arriving: this.arriving } }); return; }
     let s = this.streams.get(stream);
@@ -21,8 +21,8 @@ class Speaker extends AudioWorkletProcessor {
     }
     const drift = this.drift.get(stream) ?? 0, even = s.trips.map((t, i) => t - drift * i * PIECE);
     this.arriving = 1 / (1 + drift);
-    const want = Math.min(.9, Math.max(.12, Math.max(...even) - Math.min(...even) + .05));
-    this.hold = want > this.hold ? want : this.hold + (want - this.hold) * .01;
+    const want = Math.min(.9, Math.max(.3, Math.max(...even) - Math.min(...even) + .05));
+    this.hold = want > this.hold ? want : this.hold + (want - this.hold) * .003;
     if (s.write - s.read < 1) s.first = currentTime;
     for (const v of data) s.ring[s.write++ % SIZE] = v;
     if (s.write - s.read > (this.hold + .8) * RATE) { s.read = s.write - (this.hold + .1) * RATE; s.lows = []; } // far behind after a long stop: catch up
@@ -43,7 +43,7 @@ class Speaker extends AudioWorkletProcessor {
       }
       const step = RATE / sampleRate * s.speed / (1 + (this.drift.get(id) ?? 0)), fade = 1 / (.005 * sampleRate);
       for (let i = 0; i < out.length; i++) {
-        if (s.playing && s.write - s.read < 2) { s.playing = false; s.read = s.write; if (!s.end) this.gaps++; }
+        if (s.playing && s.write - s.read < 2) { s.playing = false; s.read = s.write; if (!s.end) { this.gaps++; this.hold = Math.min(.9, this.hold + .1); } } // ran dry: hold back more from now on
         if (s.playing) {
           const at = Math.floor(s.read), part = s.read - at;
           s.last = s.ring[at % SIZE] * (1 - part) + s.ring[(at + 1) % SIZE] * part;

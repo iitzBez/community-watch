@@ -72,7 +72,7 @@ const paths = {
   incidents: '<path d="M5 21V4M5 4.5c5-3 8 3 14 0v9c-6 3-9-3-14 0"/>',
   phone: '<path d="M5 3.5h4l2 5-2.5 1.8a12 12 0 0 0 5.2 5.2L15.500 13l5 2v4a2 2 0 0 1-2.200 2A17 17 0 0 1 3 5.700 2 2 0 0 1 5 3.500Z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.500 4-6.500 8-6.500s7.200 2 8 6.500"/>',
-  close: '<path d="M5 5l14 14M19 5 5 19"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
+  radio: '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9.5 8V2.5M10 12h4M10 15h4"/>', close: '<path d="M5 5l14 14M19 5 5 19"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
   mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
   locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
   lock: '<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',

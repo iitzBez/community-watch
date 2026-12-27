@@ -7,8 +7,10 @@ export const radio = { channel: 'section', talking: false, wanted: false, speake
 let changed = () => {};
 
 // ---------------------------------------------------------------- sound out
+const DIRECT = 'MediaStreamTrackProcessor' in window; // Chrome and Android can hand over the microphone without the browser's sound engine
 export function unlock() {
-  ctx ??= new AudioContext({ latencyHint: .06 }); // seconds of reserve in the sound chip: with less, a slower phone staggers while it is also drawing the map
+  // A reserve of 60 ms in the sound chip helps slower phones, but a microphone inside the sound engine loses sound with it.
+  ctx ??= new AudioContext({ latencyHint: DIRECT ? .06 : 'balanced' });
   speaker ??= openSpeaker().catch(() => { speaker = null; });
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
@@ -46,20 +48,31 @@ async function openMic() {
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
   catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this site in your browser settings.' : 'No microphone was found.'); }
+  const onFrame = frame => {
+    const c = radio.call, t = turn;
+    if (c?.state === 'connected') { if (c.keys) speak(async () => { const data = await c.keys.out.lock(c.muted ? SILENCE : frame); if (radio.call === c) await send('CallAudio', data); }); }
+    else if (radio.talking) speak(async () => { const data = await t.locker.lock(frame); if (turn === t) await send('Audio', t.channel, data); });
+  };
+  if (DIRECT) return void (mic = readMic(stream, onFrame));
   try {
     if (!ctx.micReady) { await ctx.audioWorklet.addModule('/js/mic-worklet.js'); ctx.micReady = true; }
-    const source = ctx.createMediaStreamSource(stream), low = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 3300 });
+    const source = ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
     const mute = new GainNode(ctx, { gain: 0 });
-    source.connect(low).connect(node).connect(mute).connect(ctx.destination);
-    node.port.onmessage = e => {
-      const c = radio.call, t = turn;
-      if (c?.state === 'connected') { if (c.keys) speak(async () => { const data = await c.keys.out.lock(c.muted ? SILENCE : e.data); if (radio.call === c) await send('CallAudio', data); }); }
-      else if (radio.talking) speak(async () => { const data = await t.locker.lock(e.data); if (turn === t) await send('Audio', t.channel, data); });
-    };
+    source.connect(node).connect(mute).connect(ctx.destination);
+    node.port.onmessage = e => onFrame(e.data);
     mic = { stream, stop() { source.disconnect(); node.port.onmessage = null; stream.getTracks().forEach(t => t.stop()); } };
   } catch (e) { stream.getTracks().forEach(t => t.stop()); throw e; }
 }
+/** Reads the microphone straight from the phone, so that nothing is lost when the sound engine is late. */
+function readMic(stream, onFrame) {
+  const track = stream.getAudioTracks()[0], { readable } = new MediaStreamTrackProcessor({ track, maxBufferSize: 100 }), worker = new Worker('/js/mic-reader.js', { type: 'module' });
+  worker.onmessage = ({ data }) => { if (data.frame) onFrame(data.frame); else lost += data.missing; };
+  worker.onerror = () => toast('The microphone could not be read. Close the app and open it again.', 'bad');
+  worker.postMessage(readable, [readable]);
+  return { stream, stop() { track.stop(); worker.terminate(); } };
+}
+let lost = 0; // seconds of sound that the microphone skipped in this call
 function closeMicSoon(ms = 20000) { clearTimeout(micTimer); micTimer = setTimeout(() => { mic?.stop(); mic = null; }, ms); }
 const send = (...args) => hub.send(...args).catch(() => {});
 
@@ -133,7 +146,7 @@ async function secure(c, theirs, iAmCaller) {
 let started = null; // both clocks at the start of the call: the sound chip's falls behind when it does not get its sound in time
 function showCheck({ gaps, hold, heard, arriving }) {
   const el = $('#call-check');
-  if (el) el.textContent = `Breaks: ${gaps}. Held back: ${Math.round(hold * 1000)} ms. Arriving: ${arriving ? `${Math.round(arriving * 100)}%` : 'measuring'}. Pieces: ${heard}. Sound chip: ${ctx.sampleRate / 1000} kHz, ${Math.round((ctx.baseLatency ?? 0) * 1000)} ms, ${started ? Math.max(0, Math.round(performance.now() - started.real - (ctx.currentTime - started.chip) * 1000)) : 0} ms behind.`;
+  if (el) el.textContent = `Breaks: ${gaps}. Held back: ${Math.round(hold * 1000)} ms. Arriving: ${arriving ? `${Math.round(arriving * 100)}%` : 'measuring'}. Pieces: ${heard}. Sound chip: ${ctx.sampleRate / 1000} kHz, ${Math.round((ctx.baseLatency ?? 0) * 1000)} ms, ${started ? Math.max(0, Math.round(performance.now() - started.real - (ctx.currentTime - started.chip) * 1000)) : 0} ms behind. Microphone: ${DIRECT ? `direct, ${Math.round(lost * 1000)} ms skipped` : 'sound engine'}.`;
 }
 let clock, checking = false;
 function drawCall() {
@@ -178,6 +191,7 @@ export function initRadio(connection, onChange) {
       stopTalking();
       const before = radio.call;
       radio.call = { state, user, name, since: now(), promise: state === 'incoming' ? extra : before?.promise }; // the promise only comes to the phone that is called
+      if (state === 'connected') lost = 0;
       if (state === 'connected') started = { real: performance.now(), chip: ctx?.currentTime ?? 0 };
       ring(state !== 'connected');
       if (state === 'connected' && extra) secure(radio.call, extra, true);
