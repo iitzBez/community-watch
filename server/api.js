@@ -3,6 +3,8 @@ import { areas, wardsIn, findWard } from './areas.js';
 import { reportPage, TYPES } from './report-page.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
+import { forecast } from './weather.js';
+import { shiftFile } from './calendar.js';
 import { history } from './history.js';
 import { badge, leaderboard } from './badges.js';
 import * as issues from './issues.js';
@@ -322,6 +324,9 @@ const routes = [
     return {};
   }, 'user'],
   ['POST', '/api/duty/end', ACTIVE, ({ w, u, b }) => { w.endPatrol(u.id, clip(b.text, 500)); return {}; }],
+
+  ['GET', '/api/calendar/shift.ics', OPEN, ({ url }) => shiftFile(url.searchParams, url.origin)],
+  ['GET', '/api/weather', ACTIVE, async ({ w, u }) => await forecast(w, u.area) ?? { hours: null }],
 
   // ---------------------------------------------------------------- incidents
   ['GET', '/api/incidents', ACTIVE, ({ w, u }) => {

@@ -57,8 +57,15 @@ const ctx = {
 const realFetch = fetch, telegram = globalThis.telegram = { log: [], updates: [], fail: null };
 // Push services: push.log shows what was sent; set push.status to pretend an error, or push.real to really send.
 const push = globalThis.push = { log: [], status: 201, real: false };
+globalThis.weather = { real: false, fail: false, rain: 10, code: 1, gusts: 20, log: [] };
 globalThis.fetch = async (url, options) => {
   if (options?.headers?.TTL && !push.real) { push.log.push({ url: String(url), headers: options.headers, body: options.body, at: Date.now() }); return new Real(null, { status: push.status }); }
+  if (String(url).startsWith('https://api.open-meteo.com/') && !weather.real) {
+    weather.log.push(String(url));
+    if (weather.fail) throw new TypeError('offline');
+    const from = Math.floor(Date.now() / 86400000) * 86400, time = Array.from({ length: 384 }, (_, i) => from + i * 3600), all = v => time.map(() => v);
+    return Real.json({ hourly: { time, temperature_2m: time.map((_, i) => 18 + i % 6), precipitation_probability: all(weather.rain), weather_code: all(weather.code), wind_gusts_10m: all(weather.gusts) } });
+  }
   if (!String(url).startsWith('https://api.telegram.org/')) return realFetch(url, options);
   const method = String(url).split('/').pop(), fields = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body);
   if (telegram.fail === 'offline') throw new TypeError('offline');

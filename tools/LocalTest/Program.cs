@@ -11,7 +11,7 @@ using Microsoft.Extensions.FileProviders;
 
 var root = args.FirstOrDefault(a => !a.StartsWith("--")) ?? Directory.GetCurrentDirectory();
 var builder = WebApplication.CreateBuilder();
-builder.WebHost.UseUrls("http://localhost:5180");
+builder.WebHost.UseUrls($"http://localhost:{args.FirstOrDefault(a => a.StartsWith("--port="))?[7..] ?? "5180"}"); // another port runs a second copy with its own database
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 var app = builder.Build();
 

@@ -74,6 +74,9 @@ const paths = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c.8-4.500 4-6.500 8-6.500s7.200 2 8 6.500"/>',
   radio: '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9.5 8V2.5M10 12h4M10 15h4"/>', close: '<path d="M5 5l14 14M19 5 5 19"/>', check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', back: '<path d="M14.500 5 7.500 12l7 7"/>',
   mic: '<rect x="9" y="2.500" width="6" height="12" rx="3"/><path d="M5 11.500a7 7 0 0 0 14 0M12 18.500v3"/>',
+  share: '<path d="M12 15.500V3.500M7.500 7.500 12 3l4.500 4.500M5 12.500V20.500h14v-8"/>', route: '<path d="M12 2.500 21.500 12 12 21.500 2.500 12Z"/><path d="M9 15.500v-4h6M12.700 9l2.500 2.500-2.500 2.500"/>',
+  clear: '<circle cx="12" cy="12" r="4.200"/><path d="M12 2.500v2.500M12 19v2.500M2.500 12H5M19 12h2.500M5.300 5.300 7 7M17 17l1.700 1.700M18.700 5.300 17 7M7 17l-1.700 1.700"/>', cloud: '<path d="M7 19a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.500 1.500A3.800 3.800 0 0 1 17.500 19Z"/>',
+  rain: '<path d="M7 15a4.300 4.300 0 0 1-.500-8.500A6 6 0 0 1 18 8a3.600 3.600 0 0 1-.500 7Z"/><path d="M8 18l-1 3M12.500 18l-1 3M17 18l-1 3"/>', storm: '<path d="M7 15a4.300 4.300 0 0 1-.500-8.500A6 6 0 0 1 18 8a3.600 3.600 0 0 1-.500 7"/><path d="M13 11.500l-3 5h4l-2.500 5"/>',
   locate: '<circle cx="12" cy="12" r="6.500"/><circle cx="12" cy="12" r="1.500"/><path d="M12 2v3.500M12 18.500V22M2 12h3.500M18.500 12H22"/>',
   lock: '<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7a4 4 0 0 1 8 0v3.500"/>',
   eye: '<path d="M2 12C6.500 5 17.500 5 22 12C17.500 19 6.500 19 2 12Z"/><circle cx="12" cy="12" r="3"/>', uneye: '<path d="M2 12C6.500 5 17.500 5 22 12C17.500 19 6.500 19 2 12Z"/><circle cx="12" cy="12" r="3"/><path d="M4 20 20 4"/>',
@@ -83,15 +86,17 @@ const paths = {
 export const icon = name => raw(`<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`);
 
 // ---- dialogs and messages
-export function toast(text, kind = '') {
-  if ([...document.querySelectorAll('.toast')].some(t => t.textContent === text)) return;
+/** action: { label, run } adds a button. */
+export function toast(text, kind = '', action) {
+  if ([...document.querySelectorAll('.toast')].some(t => t.said === text)) return;
   const el = document.createElement('div');
-  el.className = `toast ${kind}`; el.textContent = text;
+  el.className = `toast ${kind}`; el.textContent = el.said = text;
+  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = action.run; el.append(b); }
   el.onclick = () => el.remove();
   el.shown = Date.now();
   // Swipe it left, right or up to put it away.
   let from = null;
-  el.onpointerdown = e => { from = [e.clientX, e.clientY]; el.setPointerCapture?.(e.pointerId); };
+  el.onpointerdown = e => { if (e.target.closest('button')) return; from = [e.clientX, e.clientY]; el.setPointerCapture?.(e.pointerId); };
   el.onpointermove = e => {
     if (!from) return;
     const x = e.clientX - from[0], y = Math.min(0, e.clientY - from[1]), side = Math.abs(x) > -y;
@@ -117,7 +122,7 @@ export function ask({ title, text, fields = [], body, check, ok = 'OK', danger =
   d.innerHTML = html`<form method="dialog"><h2>${title}</h2>${text && html`<p>${text}</p>`}
     ${fields.map(f => html`<label>${f.label}${f.type === 'textarea' ? html`<textarea name="${f.name}" rows="3" maxlength="500"></textarea>`
       : html`<input name="${f.name}" type="${f.type ?? 'text'}" autocomplete="${f.autocomplete ?? 'off'}" ${f.required !== false ? 'required' : ''}>`}</label>`)}${body}${check && html`<p class="warn" id="dialog-error" role="alert" hidden></p>`}
-    <div class="row end">${cancel && html`<button type="button" class="quiet" data-cancel>${cancel}</button>`}<button class="${danger ? 'danger' : 'primary'}" value="ok">${ok}</button></div></form>`;
+    <div class="row end">${cancel && html`<button type="button" class="quiet" data-cancel>${cancel}</button>`}${ok && html`<button class="${danger ? 'danger' : 'primary'}" value="ok">${ok}</button>`}</div></form>`;
   d.returnValue = '';
   d.showModal();
   let extra = {};

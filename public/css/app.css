@@ -244,6 +244,12 @@ body:has(#call.bar:not([hidden])) :is(#report, #issue) { bottom: calc(var(--nav)
 /* ---- messages */
 #alerts { position: fixed; z-index: 3000; top: calc(10px + env(safe-area-inset-top)); left: 12px; right: 12px; display: grid; gap: 8px; justify-items: center; pointer-events: none; }
 .toast { pointer-events: auto; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; max-width: 460px; background: var(--ink); color: var(--bg); font-weight: 600; padding: 9px 13px 7px; border-radius: 11px; box-shadow: var(--shadow); }
+.toast button { display: flex; margin: 8px 0 2px; background: #fff; color: var(--red); }
+.wx { display: flex; align-items: center; gap: 6px; margin: 4px 0; } .wx svg { width: 20px; height: 20px; flex: none; } .wx.storm { color: var(--amber); font-weight: 700; }
+.wxwarn { padding: 8px 11px 6px; border-left: 4px solid var(--amber); background: var(--fill); border-radius: 8px; }
+.credit { margin: 8px 0; font-size: .78rem; opacity: .8; }
+.list li:has([data-act=calendar]) { align-items: flex-start; } .stack + .hint { margin-top: 12px; }
+.leaflet-popup-content button { margin: 8px 0; }
 .toast.bad, .toast.alarm { background: var(--red); color: #fff; } .toast.alarm { font-size: 1.1rem; font-weight: 750; }
 dialog { border: 0; border-radius: 15px; padding: 16px; width: min(420px, calc(100% - 32px)); background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
 :is(#install, #notify) header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; } :is(#install, #notify) h2 { margin: 0; } :is(#install, #notify) img { border-radius: 13px; } :is(#install, #notify) .big + .big { margin-top: 8px; }

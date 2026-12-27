@@ -1,6 +1,7 @@
 // The big map: boundary, sections, patrollers and open incidents.
 import { S, $, html, icon, section, streetsOf, now, ago } from './core.js';
 import { who } from './badges.js';
+import { canGo } from './links.js';
 
 const L = window.L;
 let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], pinned = '[]', me, around, colours = {};
@@ -96,7 +97,8 @@ export function drawMap() {
   pinned = key;
   pins.forEach(p => p.remove());
   pins = open.map(i => L.marker([i.lat, i.lon], { icon: L.divIcon({ className: 'pin', iconSize: [26, 26], html: '!' }), zIndexOffset: 800 })
-    .addTo(map).bindPopup(() => html`<b>${i.typeName}</b><br>${ago(i.created)}${i.text && html`<br>${i.text.slice(0, 140)}`}`.toString()));
+    .addTo(map).bindPopup(() => html`<b>${i.typeName}</b><br>${ago(i.created)}${canGo(i) && html`<br><button class="primary small" data-act="route" data-id="${i.token}">${icon('route')} Take me there</button>`}${i.text && html`<br>${i.text.slice(0, 140)}`}`.toString())
+    .on('popupopen', ({ popup }) => { const p = padding(); Object.assign(popup.options, { autoPanPaddingTopLeft: [p.paddingTopLeft[0], 100], autoPanPaddingBottomRight: p.paddingBottomRight }); popup.update(); })); // moves the map until the card no longer covers it
 }
 /** Only the people on patrol. Used on its own when somebody moves, which happens every few seconds. */
 export function drawPeople() {
@@ -142,5 +144,5 @@ export function zoomLive() {
 }
 /** Centres on a point in the part of the map that is not covered. */
 export const centreOn = ({ lat, lon }) => map?.fitBounds([[lat, lon], [lat, lon]], { ...padding(), maxZoom: Math.max(17, map.getZoom()) });
-export const flyTo = (lat, lon) => map?.setView([lat, lon], 17);
+export const flyTo = (lat, lon) => map?.fitBounds([[lat, lon], [lat, lon]], { ...padding(), maxZoom: 17 });
 export const refreshSize = () => map?.invalidateSize();

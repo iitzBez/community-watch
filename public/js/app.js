@@ -6,6 +6,7 @@ import { openReport, closeReport, onReportClose, reportStarted, sos, flush } fro
 import { gate, gateBack } from './gate.js';
 import { streetField, setStreets, chosenStreet } from './streets.js';
 import { offerInstall, showInstall } from './install.js';
+import { toCalendar, takeMeThere, canGo, loadWeather, weatherLine, stormLine, credit } from './links.js';
 import { checkReminders, offerReminders, pause, turnOn, turnOff } from './reminders.js';
 import { Hub } from './hub.js';
 import { BADGES, badgeAt, foil, who } from './badges.js';
@@ -93,7 +94,7 @@ async function connect() {
     const i = S.incidents.find(i => i.token === token);
     if (isNew && i && by !== S.me.id) {
       navigator.vibrate?.([400, 150, 400]); beep([[880, .2], [0, .08], [880, .2], [0, .08], [1175, .35]]);
-      toast(`${i.typeName}${i.section ? ` in ${section(i.section).name}` : ''}. Reported by ${i.by}.`, 'alarm');
+      toast(`${i.typeName}${i.section ? ` in ${section(i.section).name}` : ''}. Reported by ${i.by}.`, 'alarm', canGo(i) && !pocketOpen() && { label: 'Take me there', run: () => takeMeThere(i) });
     }
   });
   hub.on('issues', async (isNew, id) => {
@@ -110,7 +111,9 @@ async function connect() {
 }
 
 // ================================================================ loading
-const refreshAll = () => Promise.all([loadDuty(), loadBookings(), loadIncidents(), loadIssues()]).catch(() => {});
+const refreshAll = () => Promise.all([loadDuty(), loadBookings(), loadIncidents(), loadIssues(), weather()]).catch(() => {});
+const weather = async () => { if (await loadWeather()) draw(); };
+setInterval(() => { if (joined && !document.hidden) weather(); }, 15 * 60000);
 async function loadStats() {
   const r = await api('/sections');
   S.stats = Object.fromEntries(r.sections.map(s => [s.id, s])); S.walked = r.walked;
@@ -293,9 +296,9 @@ const views = {
     if (S.duty.me) return html`${top}${patrolCard()}`;
     const s = shifts()[0], cur = currentBooking();
     if (cur) return html`${top}<section class="card"><h1>${cur.start > now() ? `Your shift starts at ${time(cur.start)}` : 'Your shift has started'}</h1><p>${tag(cur.section)} ${section(cur.section).name}, until ${time(s.end)}</p>
-      <p>${cur.start > now() ? 'You can check in already, once you are in your section.' : 'Go to your section, then check in.'} Your phone sends its location once to prove you are there.</p>
+      <p>${cur.start > now() ? 'You can check in already, once you are in your section.' : 'Go to your section, then check in.'} Your phone sends its location once to prove you are there.</p>${weatherLine(cur.start, s.end, true)}
       <button class="primary big" data-act="checkin">${icon('locate')} Check in</button><button class="quiet big" data-act="pick" data-id="${cur.section}">Show my section</button></section>`;
-    if (s) return html`${top}<section class="card"><h1>Next shift in ${left(s.start)}</h1><p>${tag(s.section)} ${section(s.section).name}<br>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</p>
+    if (s) return html`${top}<section class="card"><h1>Next shift in ${left(s.start)}</h1><p>${tag(s.section)} ${section(s.section).name}<br>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</p>${weatherLine(s.start, s.end, true)}
       <button class="primary big" data-act="pick" data-id="${s.section}">Show my section</button>${reminderNote()}</section>`;
     if (!ui.ready) return html`${top}<section class="card"><p>Loading your shifts</p></section>`;
     return html`${top}<section class="card"><h1>${S.me.sections.length ? 'No shifts booked' : 'Choose a section to walk'}</h1>
@@ -309,8 +312,8 @@ const views = {
     const start = Date.parse(`${iso(now())}T12:00:00+02:00`) / 1000;
     const slots = (ui.slots ?? []).filter(s => s.start + SLOT > now());
     return html`<h1>Shifts</h1>
-      ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}</div>
-        <button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></li>`)}</ul>${reminderNote()}`}
+      ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}${weatherLine(s.start, s.end)}
+        <div class="row"><button class="quiet small" data-act="calendar" data-start="${s.start}">${icon('shifts')} Add to calendar</button><button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></div></div></li>`)}</ul>${credit()}${reminderNote()}`}
       <h2>Book a shift</h2><p>Tap every half hour you want. You can check in 15 minutes early.</p>
       <p class="label">Section in ${S.area.name}</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
@@ -362,7 +365,7 @@ const views = {
         ${i.text && html`<p class="text">${i.text}</p>`}
         ${[['Street', i.street], ['People', i.people], ['Vehicle', i.vehicle], ['Heading', i.direction], ['Outcome', i.closed && i.outcome]].filter(x => x[1]).map(([k, v]) => html`<p><b>${k}:</b> ${v}</p>`)}
         ${i.photos.length > 0 && html`<div class="photos">${i.photos.map(p => html`<a href="/i/${i.token}/${p}" target="_blank"><img src="/i/${i.token}/${p}" alt="Photo of the incident" loading="lazy"></a>`)}</div>`}
-        <div class="row">${i.lat != null && html`<button class="quiet small" data-act="show" data-id="${i.token}">${icon('map')} Show on map</button>`}
+        <div class="row">${canGo(i) && html`<button class="primary small" data-act="route" data-id="${i.token}">${icon('route')} Take me there</button>`}${i.lat != null && html`<button class="quiet small" data-act="show" data-id="${i.token}">${icon('map')} Show on map</button>`}
           ${i.phone && !i.mine && html`<a class="button quiet small" href="tel:${i.phone}">${icon('phone')} ${i.by}</a>`}
           ${i.canClose && html`<button class="quiet small" data-act="close" data-id="${i.token}">Close incident</button>`}</div></article>`)
         : html`<p>${ui.filter === 'open' ? 'No open incidents.' : 'No incidents have been reported.'} Use Report if you see something.</p>`}`;
@@ -511,7 +514,7 @@ function historyOf(id) {
 function patrolCard() {
   const d = S.duty.me, streets = streetsOf(d.section), done = streets.filter(s => (S.duty.coverage?.[s.id] ?? 0) >= 60).length;
   const partners = S.duty.people.filter(p => p.section === d.section && p.user !== S.me.id);
-  return html`<section class="card onduty"><h1>${now() < d.shiftEnds ? `On patrol until ${time(d.shiftEnds)}` : `Your shift ended at ${time(d.shiftEnds)}`}</h1>${now() >= d.shiftEnds && html`<p>Still walking? Finish your round. The patrol stops by itself at ${time(d.ends)}.</p>`}<p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? html`With ${partners.map((p, i) => html`${i > 0 && ', '}${who(p)}`)}.` : 'You are alone in this section.'}</p>
+  return html`<section class="card onduty"><h1>${now() < d.shiftEnds ? `On patrol until ${time(d.shiftEnds)}` : `Your shift ended at ${time(d.shiftEnds)}`}</h1>${now() >= d.shiftEnds && html`<p>Still walking? Finish your round. The patrol stops by itself at ${time(d.ends)}.</p>`}<p>${section(d.section).name}. ${done} of ${streets.length} streets walked. ${partners.length ? html`With ${partners.map((p, i) => html`${i > 0 && ', '}${who(p)}`)}.` : 'You are alone in this section.'}</p>${stormLine(d.shiftEnds)}
     <button data-act="openradio" class="${radioClass()}">${icon('radio')}<div><b>Radio</b><small id="radio-now" aria-live="polite">${radioStatus()}</small></div></button>
     <div class="trio"><button class="outline" data-act="pocket">${icon('lock')}Pocket mode</button><button class="outline" data-act="end">${icon('close')}End patrol</button></div>
     <p class="small">Use pocket mode, not the lock button.</p>
@@ -689,6 +692,8 @@ const actions = {
   filter: b => { ui.filter = b.dataset.id; draw(); },
   look: b => { window.look.set(b.dataset.id); draw(); },
   show: b => { const i = S.incidents.find(i => i.token === b.dataset.id); step(); S.section = null; go('map'); drawMap(); flyTo(i.lat, i.lon); },
+  route: b => takeMeThere(S.incidents.find(i => i.token === b.dataset.id)),
+  calendar: b => toCalendar(shifts().find(s => s.start === +b.dataset.start)),
   close: async b => {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }

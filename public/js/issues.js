@@ -1,5 +1,6 @@
 // Known issues in the ward: the list everyone sees under Community, and the form for coordinators. Limits are in server/issues.js.
 import { S, $, html, icon, api, toast, ask, busy, ago } from './core.js';
+import { shareIssue } from './links.js';
 import { shrink, newToken } from './report.js';
 
 const KINDS = { person: 'Person', vehicle: 'Vehicle', other: 'Something else' };
@@ -13,7 +14,7 @@ export const issueCard = i => html`<details class="issue" id="i-${i.id}"><summar
   ${i.photos.length > 0 && html`<div class="photos">${i.photos.map((p, n) => html`<a href="${src(p)}" target="_blank"><img src="${src(p)}" alt="Photo ${n + 1}" loading="lazy"></a>`)}</div>`}
   <dl>${Object.entries(LABELS).filter(([k]) => i[k]).map(([k, label]) => html`<div class="${k}"><dt>${label}</dt><dd>${i[k]}</dd></div>`)}</dl>
   <p class="meta">Added${i.by && ` by ${i.by}`} ${ago(i.created)}${i.updated > i.created && `, changed ${ago(i.updated)}`}</p>
-  ${S.me.coordinator && html`<div class="row"><button class="quiet small" data-act="editissue" data-id="${i.id}">Change</button><button class="quiet small bad" data-act="dropissue" data-id="${i.id}">Remove</button></div>`}</details>`;
+  <div class="row">${shareIssue(i)}${S.me.coordinator && html`<button class="quiet small" data-act="editissue" data-id="${i.id}">Change</button><button class="quiet small bad" data-act="dropissue" data-id="${i.id}">Remove</button>`}</div></details>`;
 
 const el = $('#issue');
 let draft = null, start = '', done;
@@ -36,7 +37,7 @@ export function openIssue(old, saved) {
   el.hidden = false; document.body.classList.add('locked'); el.scrollTop = 0;
   el.innerHTML = html`<form class="page" novalidate>
     <header><button type="button" class="iconbtn" data-i="close" aria-label="Back">${icon('back')}</button><h1>${old ? 'Change known issue' : 'Add a known issue'}</h1></header>
-    <p class="hint">All members of ${S.area.name} see this. Write only what is known, and do not call anyone guilty. Fields you leave empty are not shown.</p>
+    <p class="hint">All members of ${S.area.name} see this, and can share the text on WhatsApp, without photos or ethnicity. Write only what is known, and do not call anyone guilty. Fields you leave empty are not shown.</p>
     <fieldset class="types three"><legend>What is it about?</legend>${Object.entries(KINDS).map(([k, v]) => html`<label><input type="radio" name="kind" value="${k}" ${i.kind === k ? 'checked' : ''}><span>${v}</span></label>`)}</fieldset>
     ${input('title', 'Short title', 80, 'For example: White bakkie casing houses')}
     <div class="field"><span class="label">Photos, up to ${MAX}</span><div class="photos" id="i-photos"></div>
