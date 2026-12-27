@@ -8,10 +8,11 @@ import { offerInstall, showInstall } from './install.js';
 import { checkReminders, turnOn, turnOff } from './reminders.js';
 import { Hub } from './hub.js';
 import { BADGES, badgeAt, foil, who } from './badges.js';
+import { issueCard, issueOpen, openIssue, closeIssue } from './issues.js';
 import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
-const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, leaders: null, leadersOpen: true, tab: 'pending', telegram: null, link: null };
+const ui = { date: null, picked: new Set(), slots: null, log: {}, filter: 'open', members: null, history: {}, leaders: null, leadersOpen: true, issues: null, issuesOpen: true, tab: 'pending', telegram: null, link: null };
 const view = $('#view');
 
 // ================================================================ start-up
@@ -94,6 +95,11 @@ async function connect() {
       toast(`${i.typeName}${i.section ? ` in ${section(i.section).name}` : ''}. Reported by ${i.by}.`, 'alarm');
     }
   });
+  hub.on('issues', async (isNew, id) => {
+    await loadIssues();
+    const i = isNew && Array.isArray(ui.issues) && ui.issues.find(i => i.id === id);
+    if (i && !i.mine) toast(`New known issue${i.title ? `: ${i.title}` : ''}. See Community.`);
+  });
   const online = on => { S.online = on; draw(); };
   hub.onreconnecting(() => online(false));
   hub.onreconnected(() => { online(true); refreshAll(); });
@@ -103,7 +109,7 @@ async function connect() {
 }
 
 // ================================================================ loading
-const refreshAll = () => Promise.all([loadDuty(), loadBookings(), loadIncidents()]).catch(() => {});
+const refreshAll = () => Promise.all([loadDuty(), loadBookings(), loadIncidents(), loadIssues()]).catch(() => {});
 async function loadStats() {
   const r = await api('/sections');
   S.stats = Object.fromEntries(r.sections.map(s => [s.id, s])); S.walked = r.walked;
@@ -125,6 +131,14 @@ async function loadMe() {
   const me = await api('/me').catch(() => null);
   if (me) { S.me = me; store.set('me', me); draw(); celebrate(); }
   if (S.view === 'community') loadLeaders();
+}
+const loadIssues = async () => { ui.issues = await api('/issues').catch(() => Array.isArray(ui.issues) ? ui.issues : { failed: true }); draw(); };
+/** How many items this phone has not shown yet. Looking at the open list counts as seeing them. */
+function newIssues() {
+  if (!Array.isArray(ui.issues)) return 0;
+  const seen = store.get('issues') ?? 0, last = Math.max(0, ...ui.issues.map(i => i.created));
+  if (S.view === 'community' && ui.issuesOpen && !document.hidden) { if (last > seen) store.set('issues', last); return 0; }
+  return ui.issues.filter(i => i.created > seen).length;
 }
 const loadLeaders = async () => { ui.leaders = await api('/leaderboard').catch(() => ui.leaders?.top ? ui.leaders : { failed: true }); draw(); };
 async function loadBookings() {
@@ -222,11 +236,11 @@ const tag = id => html`<b class="num" style="background:${colour(id)}">${section
 const streetNames = id => streetsOf(id).map(streetName).sort().join(', ');
 
 function drawNav() {
-  const open = S.incidents.filter(i => !i.closed).length;
+  const open = S.incidents.filter(i => !i.closed).length, unseen = newIssues();
   const item = (id, label, extra) => html`<button data-go="${id}" ${(S.view === 'sections' || S.choosing ? 'shifts' : S.view) === id ? html`aria-current="page"` : ''}>${icon(id)}<span>${label}</span>${extra}</button>`;
   $('#nav').innerHTML = html`${item('map', 'Map', S.view !== 'map' && radio.speaker && html`<i class="dot live"></i>`)}${item('shifts', 'Shifts')}
     <button data-act="report" class="report">${icon('report')}<span>Report</span></button>
-    ${item('community', 'Community')}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
+    ${item('community', 'Community', unseen > 0 && html`<i class="dot">${unseen}</i>`)}${item('incidents', 'Incidents', open > 0 && html`<i class="dot">${open}</i>`)}`;
 }
 
 let drawn = '', skipped = false; // skipped: something changed while the talk button was held
@@ -304,9 +318,14 @@ const views = {
 
   // ------------------------------------------------------------ community
   community() {
-    const l = ui.leaders;
+    const l = ui.leaders, k = ui.issues;
     const row = (p, i) => html`<li class="${p.me ? 'me' : ''}"><b class="rank">${i + 1}</b><span class="slot">${foil(p.badge)}</span><div><b>${p.name}${p.me && ' (you)'}</b><small>${p.ward}</small></div><b class="count">${p.patrols}</b></li>`;
-    return html`<h1>Community</h1><details class="person fold" id="leaders" ${ui.leadersOpen && 'open'}><summary><h2>Patrol leaderboard</h2></summary>
+    return html`<h1>Community</h1>
+      <details class="person fold" id="issues" ${ui.issuesOpen && 'open'}><summary><h2>Known issues${k?.length > 0 && ` (${k.length})`}</h2></summary>
+        ${S.me.coordinator && html`<button class="primary big" data-act="addissue">Add a known issue</button>`}
+        ${!k ? html`<p>Loading</p>` : k.failed ? html`<p>The known issues could not be loaded. Check your connection and open this screen again.</p>` : k.length ? html`
+          <p>Do not approach or follow anyone. Call <a href="tel:10111">10111</a>, then use Report.</p>${k.map(issueCard)}` : html`<p>There are no known issues in ${S.area.name} right now.</p>`}</details>
+      <details class="person fold" id="leaders" ${ui.leadersOpen && 'open'}><summary><h2>Patrol leaderboard</h2></summary>
       ${!l ? html`<p>Loading</p>` : l.failed ? html`<p>The leaderboard could not be loaded. Check your connection and open this screen again.</p>` : html`
         <p>${l.top.length ? 'The 20 members with the most patrols, from every ward.' : 'Nobody is on the board yet. The first patrol takes first place.'}</p>
         ${l.top.length > 0 && html`<ol class="list board">${l.top.map(row)}</ol>`}
@@ -373,7 +392,7 @@ const views = {
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<section><h2>${v} (${l.length})</h2><div class="people">${l.map(row)}</div></section>`; })}
       <p id="nofind" hidden>No member matches. Check the spelling, or try part of the name.</p>
-      ${ui.audit?.length > 0 && html`<details class="person fold" id="audit"><summary><h2>Coordinator actions</h2><span>${ui.audit.length}</span></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
+      ${ui.audit?.length > 0 && html`<details class="person fold" id="audit"><summary><h2>Coordinator actions</h2><span>${ui.audit.length}</span></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off', 'issue', 'issue-edit', 'issue-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
   }
 };
 
@@ -446,7 +465,7 @@ function myBadge() {
 function celebrate() {
   const had = store.get('badge'), at = S.me.badge ?? 0, b = badgeAt(at), d = $('#dialog');
   if (had?.user === S.me.id && at > had.at) {
-    if (d.open || pocketOpen() || here?.report || radio.call) return; // later, when nothing is in the way
+    if (d.open || pocketOpen() || here?.report || issueOpen() || radio.call) return; // later, when nothing is in the way
     d.innerHTML = html`<form method="dialog" class="newbadge">${foil(at, 'big')}<h2>New badge: ${b.name}</h2><p>${b.line}</p><p>You have walked ${plural(S.me.patrols, 'patrol')}. From now on this badge is next to your name.</p><button class="primary big">Thank you</button></form>`;
     d.onclose = null; d.showModal();
   }
@@ -514,6 +533,7 @@ addEventListener('popstate', async e => {
   if (!joined) return gateBack(e.state?.gate);
   const p = { view: 'map', section: null, ...e.state }, stay = () => history.pushState(here, '');
   if (pocketOpen()) return stay();
+  if (issueOpen() && !$('#dialog').open) { stay(); return closeIssue(); }
   if ($('#install').open) { stay(); return $('#install').close(); }
   if ($('#dialog').open) { stay(); return $('#dialog').close(''); }
   if (quitting) return stopQuitting();
@@ -545,7 +565,7 @@ addEventListener('popstate', async e => {
 function load(v) {
   if (v === 'shifts') { ui.slots = null; ui.picked.clear(); loadSlots().then(draw).catch(e => toast(e.message, 'bad')); }
   if (v === 'coordinator') loadMembers();
-  if (v === 'community') loadLeaders();
+  if (v === 'community') { loadIssues(); loadLeaders(); }
   if (v === 'profile') loadHistory('me');
   draw(); refreshSize();
 }
@@ -556,13 +576,14 @@ function go(v) {
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited(); celebrate();
 }
-const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram' };
+const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
 const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); ui.history = {}; draw(); };
 const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history' : `/coordinator/members/${id}/history`).catch(() => null); ui.history[id] = h ?? { failed: true }; draw(); };
 // Fetched when a member's row is opened. Drawing the page again also fires this, so what is already here is not fetched twice.
 view.addEventListener('toggle', e => {
   if (e.target.id === 'leaders') ui.leadersOpen = e.target.open;
+  if (e.target.id === 'issues') { ui.issuesOpen = e.target.open; drawNav(); }
   const id = /^m-(.+)/.exec(e.target.id)?.[1];
   if (!id) return;
   if (!e.target.open) { if (ui.history[id]?.failed) delete ui.history[id]; } else if (!ui.history[id]) loadHistory(id);
@@ -621,6 +642,12 @@ const actions = {
   dial: b => { const user = b.dataset.id; if (ui.calling) $('#dialog').close(''); return dial(user); },
   calllist: () => { const d = $('#dialog'); ui.calling = ' '; drawCallList(); d.onclose = () => { ui.calling = null; }; d.showModal(); },
   closelist: () => $('#dialog').close(''),
+  addissue: () => openIssue(null, loadIssues),
+  editissue: b => openIssue(ui.issues.find(i => i.id === b.dataset.id), loadIssues),
+  dropissue: async b => {
+    if (!await ask({ title: 'Remove this item?', text: 'It is deleted for everyone, with its photos. This cannot be undone.', ok: 'Remove', danger: true })) return;
+    await api(`/issues/${b.dataset.id}/remove`, {}); await loadIssues(); toast('Removed.');
+  },
   filter: b => { ui.filter = b.dataset.id; draw(); },
   look: b => { window.look.set(b.dataset.id); draw(); },
   show: b => { const i = S.incidents.find(i => i.token === b.dataset.id); S.section = null; go('map'); drawMap(); flyTo(i.lat, i.lon); },

@@ -13,7 +13,7 @@ let draft, map, marker;
 const telegram = () => S.me.telegram; // name of the group, or null
 const sosGoes = () => `${telegram() ? `your location and number to ${telegram()} on Telegram, and ` : ''}your location to all watch members`;
 const streetNames = () => [...new Set(S.area.streets.map(s => s.name))].sort();
-const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+export const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 export function openReport() {
   draft = { token: newToken(), photos: [], dropped: [], fix: lastFix(), moved: false };
@@ -66,17 +66,20 @@ export const onReportClose = f => { onClose = f; };
 export function closeReport() { map?.remove(); map = marker = draft = null; el.hidden = true; el.innerHTML = ''; document.body.classList.remove('locked'); }
 
 // ---------------------------------------------------------------- photos: shrink, then upload straight away
+export async function shrink(file) {
+  const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8)); // re-encoding also removes hidden camera data
+  return blob.size > 1.8e6 ? new Promise(r => c.toBlob(r, 'image/jpeg', .5)) : blob;
+}
 async function addPhotos(files) {
   const d = draft;
   if (files.length > 6 - d.photos.length) toast('A report can have up to 6 photos.', 'bad');
   for (const file of [...files].slice(0, 6 - d.photos.length)) {
     const photo = { id: newToken(), state: 'busy', stop: new AbortController() }; d.photos.push(photo); drawPhotos();
     try {
-      const img = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      photo.blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8)); // re-encoding also removes hidden camera data
-      if (photo.blob.size > 1.8e6) photo.blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .5));
+      photo.blob = await shrink(file);
       if (photo.gone) continue;
       photo.url = URL.createObjectURL(photo.blob);
       drawPhotos();

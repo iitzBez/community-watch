@@ -5,6 +5,7 @@ import * as telegram from './telegram.js';
 import * as push from './push.js';
 import { history } from './history.js';
 import { badge, leaderboard } from './badges.js';
+import * as issues from './issues.js';
 import { Fail, SLOT, DAY, now, slotOf, startOfDay, hhmm, notFound, short, metres, text, clip, validFix, phone, network, goodPassword, randomHex, randomWord, sameText, sign } from './util.js';
 
 const TOKEN = /^[0-9a-f]{32}$/, SESSION = 30 * DAY, REPORT_LIFE = 30 * DAY;
@@ -75,6 +76,15 @@ function updateEnd(w, user) {
 function imageType(b) {
   const at = (i, ...v) => v.every((x, n) => b[i + n] === x);
   return b.length <= 12 ? null : at(0, 0xFF, 0xD8) ? 'image/jpeg' : at(0, 0x89, 0x50, 0x4E, 0x47) ? 'image/png' : at(0, 82, 73, 70, 70) && at(8, 87, 69, 66, 80) ? 'image/webp' : null;
+}
+/** The photo in a request, checked. */
+async function sentPhoto(w, request) {
+  if (!(Number(request.headers.get('Content-Length') ?? NaN) <= MAX_PHOTO)) throw new Fail('That photo is too large.', 413);
+  const data = await request.arrayBuffer(), type = imageType(new Uint8Array(data));
+  if (data.byteLength > MAX_PHOTO) throw new Fail('That photo is too large.', 413);
+  if (!type) throw new Fail('Only photos can be attached.');
+  if (w.sql.databaseSize > MAX_DATABASE) throw new Fail('Photo storage is full. Tell your coordinator.', 409);
+  return { data, type };
 }
 const findReport = (w, token) => TOKEN.test(token) ? w.one('SELECT * FROM incidents WHERE token=? AND created>?', token, now() - REPORT_LIFE) : null;
 
@@ -338,12 +348,7 @@ const routes = [
   }],
   ['POST', '/api/incidents/:token/photos', ACTIVE, async ({ w, u, p, request }) => {
     if (!TOKEN.test(p.token)) throw notFound();
-    const size = Number(request.headers.get('Content-Length') ?? NaN);
-    if (!(size <= MAX_PHOTO)) throw new Fail('That photo is too large.', 413);
-    const data = await request.arrayBuffer(), type = imageType(new Uint8Array(data));
-    if (data.byteLength > MAX_PHOTO) throw new Fail('That photo is too large.', 413);
-    if (!type) throw new Fail('Only photos can be attached.');
-    if (w.sql.databaseSize > MAX_DATABASE) throw new Fail('Photo storage is full. Tell your coordinator.', 409);
+    const { data, type } = await sentPhoto(w, request);
     const report = w.one('SELECT user_id FROM incidents WHERE token=?', p.token), owner = report ?? w.one('SELECT user_id FROM photos WHERE token=? LIMIT 1', p.token);
     if (owner && owner.user_id !== u.id) throw notFound();
     // The phone chooses the id, so sending a photo again after a lost answer does not add it twice.
@@ -371,6 +376,13 @@ const routes = [
     if (i.type === 'emergency' && (i.sent || telegram.waiting(w, p.token))) telegram.enqueue(w, u.area, p.token, 'closed', { ref: u.id });
     return {};
   }],
+
+  // ---------------------------------------------------------------- known issues, for the member's own ward only
+  ['GET', '/api/issues', ACTIVE, ({ w, u }) => issues.list(w, u)],
+  ['GET', '/api/issues/photos/:photo', ACTIVE, ({ w, u, p }) => issues.photo(w, u, p.photo)],
+  ['POST', '/api/issues/:id', COORDINATOR, ({ w, u, p, b }) => issues.save(w, u, p.id, b), 'user'],
+  ['POST', '/api/issues/:id/remove', COORDINATOR, ({ w, u, p }) => issues.remove(w, u, p.id), 'user'],
+  ['POST', '/api/issues/:id/photos/:photo', COORDINATOR, async ({ w, u, p, request }) => issues.addPhoto(w, u, p.id, p.photo, await sentPhoto(w, request)), 'user'],
 
   // ---------------------------------------------------------------- Telegram group. The password is asked, because this decides who sees every report.
   ['GET', '/api/coordinator/telegram', COORDINATOR, ({ w, u }) => telegram.linkState(w, u.area)],

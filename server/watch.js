@@ -6,6 +6,7 @@ import { Fail, DAY, now, randomHex, short, validFix } from './util.js';
 import { unlock, lookup, columns, hashPassword, checkPassword } from './vault.js';
 import * as telegram from './telegram.js';
 import * as push from './push.js';
+import * as issues from './issues.js';
 import { addStreets, names } from './history.js';
 import { addWalk, addWalks, badge, counts } from './badges.js';
 
@@ -47,6 +48,7 @@ export class Watch extends DurableObject {
     this.sql.exec(SCHEMA);
     this.sql.exec(telegram.SCHEMA);
     this.sql.exec(push.SCHEMA);
+    this.sql.exec(issues.SCHEMA);
     // Added after the first release, so databases that already exist need it too.
     const had = this.all('PRAGMA table_info(incidents)').map(c => c.name);
     for (const [name, type] of [['street', 'TEXT'], ['sent', 'INTEGER'], ['sent_chat', 'TEXT'], ['sent_message', 'INTEGER']]) if (!had.includes(name)) this.sql.exec(`ALTER TABLE incidents ADD COLUMN ${name} ${type}`);
@@ -358,7 +360,7 @@ export class Watch extends DurableObject {
   /** Wakes the server when the next patrol runs out, a message or notification must go out or a photo without a report is a day old, even if nobody is connected. */
   schedule() {
     const orphan = this.one('SELECT MIN(created) t FROM photos WHERE token NOT IN (SELECT token FROM incidents)').t;
-    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this), push.nextApproval(this));
+    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, issues.nextCleanUp(this), this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this), push.nextApproval(this));
     if (next < Infinity) this.ctx.storage.setAlarm(Math.max(next, now()) * 1000 + 1000); else this.ctx.storage.deleteAlarm();
   }
   async alarm() {
@@ -366,6 +368,7 @@ export class Watch extends DurableObject {
     if (this.locked) return this.ctx.storage.setAlarm((t + 3600) * 1000);
     for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
     for (const { id } of this.all('SELECT id FROM photos WHERE created<=? AND token NOT IN (SELECT token FROM incidents)', t - DAY)) this.deletePhoto(id);
+    issues.cleanUp(this);
     await Promise.all([this.remind(), this.tell(), this.deliver()]); // these also set the next alarm
   }
   deletePhoto(id) { this.all('DELETE FROM photo_data WHERE id=?', id); this.all('DELETE FROM photos WHERE id=?', id); }
