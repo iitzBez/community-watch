@@ -7,11 +7,26 @@ const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/'))
 const same = (a, b) => !!a && new Uint8Array(a).join() === b.join();
 const current = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription() ?? null;
 
+const LOST = 'Your phone cannot reach its notification service right now. Check your connection and try again.';
+const within = (work, seconds, message) => { let timer; return Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new ApiError(message, 0)), seconds * 1000); })]).finally(() => clearTimeout(timer)); };
+
+/** The phone's notification service often never answers the first request, while a second one is answered in seconds. So it is asked again after a while. */
+const subscribe = (pushManager, options) => within(new Promise((yes, no) => {
+  let last = 0, done = false;
+  const ask = () => {
+    if (done) return;
+    const turn = ++last;
+    pushManager.subscribe(options).then(sub => { done = true; yes(sub); }, e => { if (turn === last) { done = true; no(e); } }); // the end of an earlier request says nothing about the newest
+    if (turn < 5) setTimeout(ask, 7000);
+  };
+  ask();
+}), 40, LOST);
+
 async function register(test) {
-  const key = bytes(S.config.pushKey), { pushManager } = await navigator.serviceWorker.ready;
+  const key = bytes(S.config.pushKey), { pushManager } = await within(navigator.serviceWorker.ready, 15, 'Watch It is still loading on this phone. Close the app, open it again and try once more.');
   let sub = await pushManager.getSubscription();
   if (sub && !same(sub.options.applicationServerKey, key)) { await sub.unsubscribe(); sub = null; }
-  sub ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  sub ??= await subscribe(pushManager, { userVisibleOnly: true, applicationServerKey: key });
   const { endpoint, keys } = sub.toJSON();
   await api('/me/push', { endpoint, key: keys.p256dh, auth: keys.auth, test });
 }
@@ -38,11 +53,9 @@ export async function checkReminders(send = false) {
 
 /** Must run straight from a tap, or the phone does not show its question. */
 export async function turnOn() {
-  const answer = await Notification.requestPermission();
+  const answer = await within(Notification.requestPermission(), 60, 'Your phone is still waiting for an answer. Tap Allow, or allow notifications for Watch It in the settings of your phone, then try again.');
   if (answer !== 'granted') { await checkReminders(); throw new Error(answer === 'denied' ? 'This phone blocks notifications from Watch It. Allow them in its settings, then try again.' : 'Notifications stay off, because they were not allowed.'); }
-  // The first time, the phone may need half a minute to reach its notification service.
-  const slow = new Promise((_, no) => setTimeout(() => no(new ApiError('Your phone cannot reach its notification service right now. Check your connection and try again.', 0)), 60000));
-  try { await Promise.race([register(true), slow]); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
+  try { await within(register(true), 60, LOST); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
   remember('reminders', S.me.id);
   await checkReminders();
 }
