@@ -1,5 +1,5 @@
 // The street field at sign-up and where coordinators correct an address: a list to choose from while typing, that also finds misspelled names. The chosen street fills in the city and province.
-import { $, html } from './core.js';
+import { $, html, cityOf } from './core.js';
 
 const TYPES = { street: 'street', str: 'street', st: 'street', straat: 'street', avenue: 'avenue', ave: 'avenue', av: 'avenue', laan: 'avenue', road: 'road', rd: 'road', weg: 'road', crescent: 'crescent', cres: 'crescent', cr: 'crescent', singel: 'crescent',
   drive: 'drive', dr: 'drive', rylaan: 'drive', lane: 'lane', ln: 'lane', place: 'place', pl: 'place', close: 'close' };
@@ -53,7 +53,7 @@ function draw() {
   const f = field(), typed = f.value.trim();
   shown = f.dataset.chosen || f.dataset.other ? [] : find(typed, streets, picked('city')).slice(0, 8); at = -1;
   const other = !f.dataset.chosen && !f.dataset.other && streets.length && typed.length > 2;
-  list().innerHTML = html`${!shown.length && other && html`<li class="none" role="presentation">No street like that. Check the spelling.</li>`}${shown.map((s, i) => html`<li role="option" id="street-${i}" data-street="${i}" aria-selected="false">${s.name}${s.city && html`<small>${s.city}, ${s.province}</small>`}</li>`)}${other && html`<li role="option" id="street-other" class="other" data-other aria-selected="false">${dialog() ? 'The' : 'My'} street is not in this list</li>`}`;
+  list().innerHTML = html`${!shown.length && other && html`<li class="none" role="presentation">No street like that. Check the spelling.</li>`}${shown.map((s, i) => html`<li role="option" id="street-${i}" data-street="${i}" aria-selected="false">${s.name}${s.city && html`<small>${cityOf(s)}</small>`}</li>`)}${other && html`<li role="option" id="street-other" class="other" data-other aria-selected="false">${dialog() ? 'The' : 'My'} street is not in this list</li>`}`;
   open(shown.length > 0 || !!other); list().scrollTop = 0;
 }
 function open(yes) { list().hidden = !yes; field().setAttribute('aria-expanded', yes); if (!yes) field().removeAttribute('aria-activedescendant'); }

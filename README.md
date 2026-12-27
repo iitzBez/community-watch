@@ -111,10 +111,10 @@ curl.exe -G "https://services7.arcgis.com/oeoyTUJC8HEeYsRB/arcgis/rest/services/
 Then build the ward:
 
 ```powershell
-dotnet run -c Release --project tools\AreaBuilder -- ward94.geojson e94 "Ward 94" Alberton Gauteng areas\e94.json
+dotnet run -c Release --project tools\AreaBuilder -- ward94.geojson e94 "Ward 94" "City of Ekurhuleni" Gauteng areas\e94.json
 ```
 
-The words after the numbers are the ward, its city and its province. Spell the city and province the same way every time, because wards are grouped by them. Use a new id, name and file for each ward, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Then halve them, so older people and children can manage the walk (about 2 km each):
+The words after the numbers are the ward, its city and its province. Spell the city and province the same way every time, because wards are grouped by them. A ward in a suburb with its own name, such as Alberton in the City of Ekurhuleni, can have `"suburb"` in its file, which is then shown before the city. `"secret"` in the file fixes the last part of the name of its Telegram secret. Use a new id, name and file for each ward, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Then halve them, so older people and children can manage the walk (about 2 km each):
 
 ```powershell
 dotnet run -c Release --project tools\AreaBuilder -- --halve areas\e94.json

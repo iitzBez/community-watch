@@ -61,7 +61,7 @@ async function loadStreets() {
 }
 const signUp = () => html`<div class="gatetop"><button class="iconbtn" data-gate="signin" aria-label="Back">${icon('back')}</button>${brand()}</div><h1>Register</h1><p>For people who live in the area. After this you do a quick location check at home. Not at home now? A coordinator can approve you without it.</p><form data-form="signup">
   ${streetField()}
-  <div class="two"><label>Province<select name="province" required>${options(S.config.areas.map(a => a.province))}</select></label><label>City<select name="city" required>${options(new Set(S.config.areas.map(a => a.province)).size === 1 ? S.config.areas.map(a => a.city) : [])}</select></label></div>
+  <div class="two place"><label>Province<select name="province" required>${options(S.config.areas.map(a => a.province))}</select></label><label>City<select name="city" required>${options(new Set(S.config.areas.map(a => a.province)).size === 1 ? S.config.areas.map(a => a.city) : [])}</select></label></div>
   <div class="two"><label>Name<input name="first" autocomplete="given-name" maxlength="60" required></label><label>Surname<input name="last" autocomplete="family-name" maxlength="60" required></label></div>
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" placeholder="082 123 4567" required></label>
   ${secret('Password', 'password', 'new-password', true)}

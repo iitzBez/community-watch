@@ -57,6 +57,7 @@ textarea { resize: vertical; }
 input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--brand); flex: none; margin: 0; }
 .check, .checks label { display: flex; gap: 10px; align-items: center; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two.place { grid-template-columns: minmax(0, 3fr) minmax(0, 4fr); }
 .two.narrow { grid-template-columns: 6.5rem 1fr; }
 .streetbox { position: relative; } .streetbox input { scroll-margin-top: 48px; } #street-note { margin: -4px 0 12px; }
 #streets { position: absolute; z-index: 5; top: calc(100% - 8px); left: 0; right: 0; max-height: 268px; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1.5px solid var(--brand); border-radius: 11px; box-shadow: var(--shadow); }

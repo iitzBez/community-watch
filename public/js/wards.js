@@ -9,9 +9,9 @@ const byName = (a, b) => a.localeCompare(b, 'en', { numeric: true }); // Ward 9 
 /** Three lists that depend on each other. id: the ward that is filled in. */
 function lists(id) {
   const all = S.config.areas, at = all.find(a => a.id === id) ?? all[0], names = (list, now) => [...new Set(list)].sort(byName).map(n => html`<option ${n === now && 'selected'}>${n}</option>`);
-  return html`<div class="two"><label>Province<select name="inProvince">${names(all.map(a => a.province), at.province)}</select></label>
+  return html`<div class="two place"><label>Province<select name="inProvince">${names(all.map(a => a.province), at.province)}</select></label>
     <label>City<select name="inCity">${names(all.filter(a => a.province === at.province).map(a => a.city), at.city)}</select></label></div>
-    <label>Ward<select name="ward">${all.filter(a => a.province === at.province && a.city === at.city).sort((a, b) => byName(a.name, b.name)).map(a => html`<option value="${a.id}" ${a.id === at.id && 'selected'}>${a.name}</option>`)}</select></label>`;
+    <label>Ward<select name="ward">${all.filter(a => a.province === at.province && a.city === at.city).sort((a, b) => byName(a.name, b.name)).map(a => html`<option value="${a.id}" ${a.id === at.id && 'selected'}>${a.name}${a.suburb && `, ${a.suburb}`}</option>`)}</select></label>`;
 }
 let changed = null;
 $('#dialog').addEventListener('change', e => {

@@ -378,7 +378,7 @@ const views = {
     const row = s => html`<li data-find="${`${s.number} ${s.name} ${streetNames(s.id)}`.toLowerCase()}"><button data-act="choose" data-id="${s.id}" ${s.id === id ? html`aria-current="true"` : ''}>${tag(s.id)}<span><b>${s.name}</b><small>${streetNames(s.id)}</small></span></button></li>`;
     const group = (title, list) => list.length > 0 && html`<section><h3>${title}</h3><ul class="choices">${list.map(row)}</ul></section>`;
     return html`<h1>Choose a section</h1><label>Find a street or section<input id="find" type="search" autocomplete="off" enterkeyhint="search"></label>
-      <section class="ward"><header><p>${S.area.province && html`${S.area.province} <i>›</i> `}${S.area.city} <i>›</i></p><h2>${S.area.name}</h2><span>${plural(S.area.sections.length, 'section')}</span></header>${group('Your sections', S.area.sections.filter(s => mine.includes(s.id)))}${group(mine.length ? 'Other sections' : 'All sections', S.area.sections.filter(s => !mine.includes(s.id)))}</section>
+      <section class="ward"><header><p>${S.area.province && html`${S.area.province} <i>›</i> `}${S.area.city} <i>›</i>${S.area.suburb && html` ${S.area.suburb} <i>›</i>`}</p><h2>${S.area.name}</h2><span>${plural(S.area.sections.length, 'section')}</span></header>${group('Your sections', S.area.sections.filter(s => mine.includes(s.id)))}${group(mine.length ? 'Other sections' : 'All sections', S.area.sections.filter(s => !mine.includes(s.id)))}</section>
       <p id="nofind" hidden>No street or section matches. Check the spelling, or try part of the name.</p>`;
   },
 

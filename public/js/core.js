@@ -67,7 +67,7 @@ export const streetsOf = id => wardOf(id)?.streets.filter(s => s.section === id)
 /** The patrols of the whole ward are on the map: chosen with Live patrols, and what a coordinator sees first in another ward. */
 export const liveMap = () => S.live || visiting() && S.view === 'map' && !S.section && !S.choosing;
 /** City and province of a ward. */
-export const cityOf = ward => [ward.city, ward.province].filter(Boolean).join(', ');
+export const cityOf = ward => [ward.suburb, ward.city, ward.province].filter(Boolean).join(', ');
 export const streetName = s => s.part ? `${s.name} (${s.part})` : s.name;
 export const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 

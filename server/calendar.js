@@ -11,7 +11,7 @@ export function shiftFile(query, origin) {
   const id = query.get('section'), from = Number(query.get('from')), to = Number(query.get('to'));
   const area = [...areas.values()].find(a => a.sections.has(id));
   if (!area || ![from, to].every(t => Number.isInteger(t) && t % SLOT === 0) || to <= from || to - from > DAY || Math.abs(from - now()) > 60 * DAY) throw notFound();
-  const name = area.sections.get(id).name, where = [name, area.file.name, area.file.city].filter(Boolean).join(', ');
+  const name = area.sections.get(id).name, where = [name, area.file.name, area.file.suburb, area.file.city].filter(Boolean).join(', ');
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Watch It//Shifts//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT', `UID:${id}-${from}@watch-it`, `DTSTAMP:${stamp(now())}`, `DTSTART:${stamp(from)}`, `DTEND:${stamp(to)}`,
     `SUMMARY:${safe(`Patrol: ${name}`)}`, `LOCATION:${safe(where)}`, `DESCRIPTION:${safe(`Check in with Watch It once you are in your section. You can check in 15 minutes early.\n${origin}`)}`,
     'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${safe(`Patrol: ${name}`)}`, 'TRIGGER:-PT30M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'];

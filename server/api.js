@@ -134,12 +134,12 @@ const routes = [
   ['GET', '/api/config', OPEN, ({ w }) => ({
 
     encrypted: !!w.vault, pushKey: w.push?.open ?? null, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
-    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city, province: file.province, setup: setupOpen(w) }))
+    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, suburb: file.suburb, city: file.city, province: file.province, setup: setupOpen(w) }))
   })],
   ['GET', '/api/areas/:id', OPEN, ({ p }) => { if (!areas.has(p.id)) throw notFound(); return areas.get(p.id).file; }],
 
   ['GET', '/api/streets', OPEN, ({ url }) => !url.searchParams.has('city')
-    ? [...new Map([...areas.values()].flatMap(({ file: { city, province, streets } }) => streets.map(s => [`${s.name}|${city}|${province}`, { name: s.name, city, province }]))).values()]
+    ? [...new Map([...areas.values()].flatMap(({ file: { suburb, city, province, streets } }) => streets.map(s => [`${s.name}|${city}|${province}`, { name: s.name, suburb, city, province }]))).values()]
     : [...new Set(wardsIn(url.searchParams.get('province'), url.searchParams.get('city')).flatMap(a => a.file.streets.map(s => s.name)))].sort()],
 
   // ---------------------------------------------------------------- accounts
