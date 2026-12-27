@@ -101,7 +101,9 @@ const routes = [
   })],
   ['GET', '/api/areas/:id', OPEN, ({ p }) => { if (!areas.has(p.id)) throw notFound(); return areas.get(p.id).file; }],
 
-  ['GET', '/api/streets', OPEN, ({ url }) => [...new Set(wardsIn(url.searchParams.get('province'), url.searchParams.get('city')).flatMap(a => a.file.streets.map(s => s.name)))].sort()],
+  ['GET', '/api/streets', OPEN, ({ url }) => !url.searchParams.has('city')
+    ? [...new Map([...areas.values()].flatMap(({ file: { city, province, streets } }) => streets.map(s => [`${s.name}|${city}|${province}`, { name: s.name, city, province }]))).values()]
+    : [...new Set(wardsIn(url.searchParams.get('province'), url.searchParams.get('city')).flatMap(a => a.file.streets.map(s => s.name)))].sort()],
 
   // ---------------------------------------------------------------- accounts
   ['POST', '/api/signup', OPEN, async ({ w, b, request }) => {
@@ -113,6 +115,7 @@ const routes = [
     if (b.consent !== true) throw new Fail('Please accept the code of conduct and privacy notice.');
     const wards = wardsIn(b.province, b.city), named = a => a.file.streets.find(s => s.name.toLowerCase() === street.toLowerCase())?.name;
     if (!wards.length) throw new Fail('Choose your province and city.');
+    if (!wards.some(named) && b.unlisted !== true) throw new Fail('Choose your street from the list.'); // a misspelled street would pass the location check without being compared
     // For now the first ward that has this street. The location check settles it, because a street name can occur in more than one ward.
     const ward = wards.find(named) ?? wards[0], match = named(ward);
     // Limits joining in bulk, and trying number after number to find out who is a member.

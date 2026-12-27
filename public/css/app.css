@@ -54,6 +54,10 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--brand); fl
 .check, .checks label { display: flex; gap: 10px; align-items: center; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .two.narrow { grid-template-columns: 6.5rem 1fr; }
+.streetbox { position: relative; } .streetbox input { scroll-margin-top: 48px; } #street-note { margin: -4px 0 12px; }
+#streets { position: absolute; z-index: 5; top: calc(100% - 8px); left: 0; right: 0; max-height: 268px; overflow-y: auto; overscroll-behavior: contain; background: var(--panel); border: 1.5px solid var(--brand); border-radius: 11px; box-shadow: var(--shadow); }
+#streets li { padding: 11px 13px 9px; border-top: 1px solid var(--line); cursor: pointer; } #streets li:first-child { border-top: 0; } #streets li:is(:hover, [aria-selected=true]):not(.none) { background: var(--fill); } #streets small { display: block; color: var(--soft); font-size: .85rem; line-height: 1.3; }
+#streets .none { cursor: default; color: var(--soft); } #streets .other { font-weight: 700; color: var(--brand); }
 details { margin: 8px 0; }
 summary { cursor: pointer; font-weight: 700; padding: 7px 0; color: var(--brand); }
 details li { margin-bottom: 6px; }

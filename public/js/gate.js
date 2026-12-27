@@ -1,6 +1,7 @@
 // Everything before membership is active: sign in, sign up, GPS check, waiting for approval.
 import { S, $, html, icon, api, ask, busy, store, cityOf } from './core.js';
 import { getFix } from './geo.js';
+import { streetField, setStreets, noStreets, chosenStreet } from './streets.js';
 
 const root = $('#gate');
 let mode = 'signin', done, poll;
@@ -27,16 +28,14 @@ const signIn = () => html`${brand()}<h1>Sign in</h1><form data-form="login">
 /** The choices of one dropdown. With a single name that one is filled in already. */
 const options = list => { const names = [...new Set(list)].sort(); return html`${names.length !== 1 && html`<option value="">Choose</option>`}${names.map(n => html`<option>${n}</option>`)}`; };
 const cities = province => S.config.areas.filter(a => a.province === province).map(a => a.city);
-/** Suggests the streets of the chosen city. The ward is not asked: the server finds it from the street and the location check. */
+/** Loads the streets for the list. The ward is not asked: the server finds it from the street and the location check. */
 async function loadStreets() {
-  const province = $('[name=province]', root)?.value, city = $('[name=city]', root)?.value, list = province && city ? await api(`/streets?${new URLSearchParams({ province, city })}`).catch(() => []) : [];
-  if ($('[name=city]', root)?.value === city && $('#streets')) $('#streets').innerHTML = list.map(n => html`<option value="${n}"></option>`).join('');
+  setStreets(await api('/streets').catch(() => []));
 }
 const signUp = () => html`${brand()}<h1>Join the watch</h1><p>For people who live in the area. After this you do a quick location check at home.</p><form data-form="signup">
+  ${streetField()}
   <div class="two"><label>Province<select name="province" required>${options(S.config.areas.map(a => a.province))}</select></label><label>City<select name="city" required>${options(new Set(S.config.areas.map(a => a.province)).size === 1 ? S.config.areas.map(a => a.city) : [])}</select></label></div>
   <div class="two"><label>Name<input name="first" autocomplete="given-name" maxlength="60" required></label><label>Surname<input name="last" autocomplete="family-name" maxlength="60" required></label></div>
-  <div class="two narrow"><label>House no.<input name="house" autocomplete="off" maxlength="40" required></label><label>Street<input name="street" list="streets" autocomplete="off" maxlength="80" required></label></div>
-  <datalist id="streets"></datalist>
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" placeholder="082 123 4567" required></label>
   <label>Password<input name="password" type="password" autocomplete="new-password" minlength="10" required><small>At least 10 characters. Three or four words work well.</small></label>
   <details><summary>Code of conduct and privacy</summary><ul><li>Watch and report. Never confront, chase or detain anyone, and leave action to the police and the security company.</li><li>Describe what people do, not who they are. Do not use the app to target anyone for their race, nationality or appearance.</li><li>Coordinators can list known issues, such as a wanted vehicle, for their own ward. Do not share these outside the watch. Being listed does not mean that someone is guilty.</li>
@@ -66,13 +65,13 @@ root.addEventListener('submit', e => {
   const form = e.target, f = Object.fromEntries(new FormData(form));
   busy($('button.primary', form), async () => {
     if (form.dataset.form === 'choose') return done(await api('/me/password', f));
-    const me = await api(form.dataset.form === 'login' ? '/login' : '/signup', form.dataset.form === 'login' ? f : { ...f, consent: !!f.consent });
+    const me = await api(form.dataset.form === 'login' ? '/login' : '/signup', form.dataset.form === 'login' ? f : { ...f, ...chosenStreet(), consent: !!f.consent });
     mode = 'signin'; await done(me);
   });
 });
+root.addEventListener('focusin', e => { if (e.target.name === 'street' && noStreets()) loadStreets(); }); // there was no signal before
 root.addEventListener('change', e => {
   if (e.target.name === 'province') $('[name=city]', root).innerHTML = options(cities(e.target.value));
-  if (['province', 'city'].includes(e.target.name)) loadStreets();
 });
 root.addEventListener('click', e => {
   const b = e.target.closest('[data-gate]'), act = b?.dataset.gate;

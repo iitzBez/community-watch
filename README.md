@@ -106,7 +106,7 @@ dotnet run -c Release --project tools\AreaBuilder -- --halve areas\w42.json
 
 Halving keeps the old section ids, so it is also safe for an area in use, but run it only once. Section names come from the nearest suburb and can be edited in the file. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
 
-Every ward has its own sections, members, coordinators, radio, reports and Telegram group. People choose their province and city when they join, and the app finds their ward from their street and the location check at home. Members only see the ward they live in. To give a new ward its first coordinator, make sure that the secret `SETUP_CODE` exists in Cloudflare: that person joins, does the location check at home and enters the code. It stops working for a ward as soon as that ward has a coordinator. Then they connect the Telegram group of their own ward.
+Every ward has its own sections, members, coordinators, radio, reports and Telegram group. When they join, people choose their street from a list (`public/js/streets.js`), which also finds misspelled names and fills in the city and province. Someone whose street is not on the map can say so, and coordinators then see a warning. People do not choose a ward: the app finds it from their street and the location check at home. Members only see the ward they live in. To give a new ward its first coordinator, make sure that the secret `SETUP_CODE` exists in Cloudflare: that person joins, does the location check at home and enters the code. It stops working for a ward as soon as that ward has a coordinator. Then they connect the Telegram group of their own ward.
 
 ## Before real members join
 
