@@ -259,6 +259,7 @@ function draw() {
   const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
   const typed = $('#find')?.value;
   view.innerHTML = drawn = out;
+  if (!typed) ui.groups = null;
   if (typed && $('#find')) { $('#find').value = typed; findSection(typed); }
   view.scrollTop = y;
   view.querySelectorAll('details').forEach((d, i) => { if (open.has(key(d, i))) d.open = true; });
@@ -386,16 +387,16 @@ const views = {
       ${!m.streetListed && html`<p class="warn">This street is not on the map. Check the address yourself.</p>`}${m.sameAddress.length > 0 && html`<p class="warn">Same address as ${m.sameAddress.join(', ')}.</p>`}
       <div class="row">${m.status === 'pending' ? html`${act(m, 'approve', 'Approve', 'primary')}${act(m, 'reject', 'Reject')}` : m.id === S.me.id ? html`<span class="meta">This is you</span>` : html`
         ${m.status === 'active' && html`${act(m, m.coordinator ? 'demote' : 'promote', m.coordinator ? 'Remove as coordinator' : 'Make coordinator')}${act(m, 'suspend', 'Suspend')}`}
-        ${m.status === 'suspended' && act(m, 'reinstate', 'Reinstate')}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
+        ${m.status === 'suspended' && html`${act(m, 'reinstate', 'Reinstate')}${act(m, 'delete', 'Delete', 'quiet bad')}`}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && act(m, 'reject', 'Reject')}
         ${act(m, 'password', 'Reset password')}`}${act(m, 'address', 'Correct address')}</div>
       ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
     return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Phone the number and check that the person really lives there before you approve. A location and a number can both be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
-      ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<section><h2>${v} (${l.length})</h2><div class="people">${l.map(row)}</div></section>`; })}
+      ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<details class="person group" id="g-${k}"><summary><h2>${v}</h2><i>${l.length}</i></summary><div class="people">${l.map(row)}</div></details>`; })}
       <p id="nofind" hidden>No member matches. Check the spelling, or try part of the name.</p>
-      ${ui.audit?.length > 0 && html`<details class="person fold" id="audit"><summary><h2>Coordinator actions</h2><span>${ui.audit.length}</span></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off', 'issue', 'issue-edit', 'issue-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
+      ${ui.audit?.length > 0 && html`<details class="person group" id="audit"><summary><h2>Coordinator actions</h2><i>${ui.audit.length}</i></summary><ul class="list">${ui.audit.map(a => html`<li><div>${a.by ?? 'A former member'} ${DID[a.what] ?? a.what}${!['setup', 'telegram', 'telegram-off', 'issue', 'issue-edit', 'issue-off'].includes(a.what) && html` <b>${a.target ?? 'a former member'}</b>`}<br><small>${day(a.at)} ${time(a.at)}</small></div></li>`)}</ul></details>`}`;
   }
 };
 
@@ -579,7 +580,7 @@ function go(v) {
   if (v === 'shifts') ui.section = S.section ?? ui.section;
   load(v); visited(); celebrate();
 }
-const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', address: 'corrected the address of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
+const DID = { approve: 'approved', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', delete: 'deleted', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', address: 'corrected the address of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
 const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); ui.history = {}; draw(); };
 const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history' : `/coordinator/members/${id}/history`).catch(() => null); ui.history[id] = h ?? { failed: true }; draw(); };
@@ -692,12 +693,16 @@ const actions = {
     const m = ui.members.find(m => m.id === b.dataset.id), what = b.dataset.do, name = `${m.first} ${m.last}`;
     if (what === 'address') return correctAddress(m, name);
     const sure = { reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members and see addresses and numbers.'],
+      delete: [`Delete ${name}?`, 'This removes their details, shifts, patrols, reports and photos. It cannot be undone. Reports already sent to Telegram stay there. They can register again with the same number, but then need a coordinator to approve them. To keep someone out, leave them suspended.'],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
-    const fields = ['password', 'promote'].includes(what) ? myPassword : [];
-    const answer = sure && await ask({ title: sure[0], text: sure[1], ok: 'Yes, continue', danger: what !== 'promote', fields });
+    const fields = ['password', 'promote', 'delete'].includes(what) ? myPassword : [];
+    const answer = sure && await ask({ title: sure[0], text: sure[1], ok: what === 'delete' ? 'Delete member' : 'Yes, continue', danger: what !== 'promote', fields });
     if (sure && !answer) return;
     const r = await api(`/coordinator/members/${m.id}/${what}`, answer || {});
     await loadMembers();
+    if (what === 'suspend') toast(`${name} is suspended and now listed under Suspended.`);
+    if (what === 'reinstate') toast(`${name} is active again.`);
+    if (what === 'delete') toast(`${name} was deleted.`);
     if (r.password) await ask({ title: 'Temporary password', text: `${r.password}   Give this to ${name}. It works for 3 days, and they must choose their own when they sign in.`, ok: 'Done', cancel: null });
   }
 };
@@ -739,6 +744,10 @@ function findSection(text) {
   const digits = text.replace(/[\s\-()]/g, '').replace(/^(\+27|0027|27(?=\d{9}$))/, '0'), number = /^\d{3,}$/.test(digits); // part of a cellphone number, however it is written
   view.querySelectorAll('[data-find]').forEach(li => { li.hidden = !(number && li.dataset.phone?.includes(digits)) && !words.every(w => /^\d+$/.test(w) ? li.dataset.find.split(' ').includes(w) : li.dataset.find.includes(w)); });
   view.querySelectorAll('.choices, .people').forEach(list => { list.parentElement.hidden = !list.querySelector('[data-find]:not([hidden])'); });
+  // A category opens while something in it matches, and goes back to how it was when the search is cleared.
+  const groups = [...view.querySelectorAll('.group')].filter(g => $('.people', g));
+  if (words.length) { ui.groups ??= new Set(groups.filter(g => g.open).map(g => g.id)); groups.forEach(g => { g.open = !g.hidden; }); }
+  else if (ui.groups) { groups.forEach(g => { g.open = ui.groups.has(g.id); }); ui.groups = null; }
   view.querySelectorAll('.ward').forEach(w => { w.hidden = !w.querySelector('[data-find]:not([hidden])'); });
   $('#nofind').hidden = !!view.querySelector('[data-find]:not([hidden])');
 }

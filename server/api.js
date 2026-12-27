@@ -54,6 +54,19 @@ const known = (u, section) => { if (!area(u).sections.has(section)) throw notFou
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
 const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), patrols: u.walks, badge: badge(u.walks),
   telegram: u.status === 'active' && !u.temp ? telegram.group(w, u.area)?.title ?? null : null }); // where reports go
+/** Deletes a member with everything that is theirs. Used by members themselves and by coordinators. */
+function removeMember(w, u) {
+  w.endPatrol(u.id);
+  w.ctx.storage.transactionSync(() => {
+    w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE user_id=?)', u.id);
+    for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
+    for (const table of ['members', 'bookings', 'patrols', 'incidents', 'push']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
+    w.all('DELETE FROM users WHERE id=?', u.id);
+  });
+  w.people.delete(u.id);
+  w.disconnect(u.id);
+  w.sendArea(u.area, 'bookings');
+}
 const dutyDto = (w, d) => ({ user: d.patrol.user_id, name: d.name, badge: w.badge(d.patrol.user_id), section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends, shiftEnds: d.patrol.ends - GRACE });
 function goodFix(w, f) {
   if (!validFix(f)) throw new Fail('Your phone sent an invalid location. Try again.');
@@ -211,16 +224,7 @@ const routes = [
 
   ['POST', '/api/me/delete', ANY, async ({ w, u, b, request }) => {
     await confirm(w, u, b.password, 'Your password is wrong.');
-    w.endPatrol(u.id);
-    w.ctx.storage.transactionSync(() => {
-      w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE user_id=?)', u.id);
-      for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
-      for (const table of ['members', 'bookings', 'patrols', 'incidents', 'push']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
-      w.all('DELETE FROM users WHERE id=?', u.id);
-    });
-    w.people.delete(u.id);
-    w.disconnect(u.id);
-    w.sendArea(u.area, 'bookings');
+    removeMember(w, u);
     return signOut(request);
   }, 'auth'],
 
@@ -446,7 +450,7 @@ const routes = [
     return {};
   }, 'user'],
   ['POST', '/api/coordinator/members/:id/:action', COORDINATOR, async ({ w, u, p, b }) => {
-    if (['password', 'promote'].includes(p.action)) {
+    if (['password', 'promote', 'delete'].includes(p.action)) {
       await confirm(w, u, b.password, 'Your own password is wrong.');
       if (!w.user(u.id)?.coordinator) throw notFound(); // may have changed while the password was checked
     }
@@ -461,10 +465,12 @@ const routes = [
       reinstate: [['suspended'], "status='active'"],
       promote: [['active'], 'coordinator=1'],
       demote: [['active'], 'coordinator=0'],
-      password: [[m.status], '']
+      password: [[m.status], ''],
+      delete: [['suspended'], '']
     };
     const [from, change] = Object.hasOwn(actions, p.action) ? actions[p.action] : [[]];
     if (!from.includes(m.status)) throw new Fail('That is not possible for this member right now. Reload and try again.', 409);
+    if (p.action === 'delete') { w.audit(u.id, m.id, 'delete'); removeMember(w, m); return {}; }
     if (pass) {
       w.all('UPDATE users SET pass=?, stamp=?, temp=? WHERE id=?', pass, randomHex(12), now() + TEMPORARY, m.id);
       w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);
