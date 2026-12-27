@@ -1,6 +1,7 @@
 // Shared state and small helpers.
 export const S = {
-  config: null, me: null, area: null,
+  config: null, me: null,
+  home: null, area: null, // the ward this member lives in, and the ward on the screen. Only coordinators can have another one on the screen.
   stats: {}, walked: {}, bookings: [], incidents: [],
   duty: { me: null, coverage: null, people: [], positions: [] },
   view: 'map', section: null, online: true
@@ -16,16 +17,20 @@ export const $ = (sel, el = document) => el.querySelector(sel);
 
 // ---- server
 export class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+/** A coordinator is looking at another ward than their own. Requests then say which one. */
+export const visiting = () => !!S.home && S.area?.id !== S.home.id;
 export async function api(path, body, options = {}) {
   let res;
+  const ward = options.ward ?? (visiting() ? S.area.id : null);
   try {
     res = await fetch('/api' + path, {
       method: options.method ?? (body === undefined ? 'GET' : 'POST'), keepalive: options.keepalive, signal: options.signal,
-      headers: { 'X-Watch': '1', ...(body !== undefined && !(body instanceof Blob) && { 'Content-Type': 'application/json' }) },
+      headers: { 'X-Watch': '1', ...(ward && { 'X-Ward': ward }), ...(body !== undefined && !(body instanceof Blob) && { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body)
     });
   } catch { throw new ApiError('No connection. Check your signal and try again.', 0); }
   const data = await res.json().catch(() => null);
+  if (body === undefined && !options.method && !options.ward && ward !== (visiting() ? S.area.id : null)) return api(path, body, options); // another ward was opened meanwhile
   if (!res.ok) throw new ApiError(data?.error ?? 'Something went wrong. Please try again.', res.status);
   return data;
 }
@@ -56,8 +61,11 @@ export function left(t) {
 }
 
 // ---- area lookups
-export const section = id => S.area?.sections.find(s => s.id === id);
-export const streetsOf = id => S.area.streets.filter(s => s.section === id);
+const wardOf = id => [S.area, S.home].find(a => a?.sections.some(s => s.id === id)); // someone's own shifts stay theirs while they look at another ward
+export const section = id => wardOf(id)?.sections.find(s => s.id === id);
+export const streetsOf = id => wardOf(id)?.streets.filter(s => s.section === id) ?? [];
+/** The patrols of the whole ward are on the map: chosen with Live patrols, and what a coordinator sees first in another ward. */
+export const liveMap = () => S.live || visiting() && S.view === 'map' && !S.section && !S.choosing;
 /** City and province of a ward. */
 export const cityOf = ward => [ward.city, ward.province].filter(Boolean).join(', ');
 export const streetName = s => s.part ? `${s.name} (${s.part})` : s.name;

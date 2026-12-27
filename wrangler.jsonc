@@ -1,4 +1,4 @@
-// Cloudflare settings. SETUP_CODE, DATA_KEY and TELEGRAM_TOKEN are secrets and are not in this file.
+// Cloudflare settings. SETUP_CODE, DATA_KEY and a Telegram token per ward (such as TELEGRAM_TOKEN_GAUTENG_PTA_WARD42) are secrets and are not in this file.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "community-watch",

@@ -45,7 +45,7 @@ export async function save(w, u, id, b) {
     wanted.forEach((p, n) => w.all('UPDATE issue_photos SET place=? WHERE id=?', n, p));
     w.all('DELETE FROM issue_photos WHERE issue=? AND place IS NULL', id);
   });
-  w.audit(u.id, u.id, old ? 'issue-edit' : 'issue');
+  w.audit(u.id, u.id, old ? 'issue-edit' : 'issue', u.area);
   w.sendArea(u.area, 'issues', !old, id);
   return {};
 }
@@ -53,7 +53,7 @@ export async function save(w, u, id, b) {
 export function remove(w, u, id) {
   if (!w.one('DELETE FROM issues WHERE id=? AND area=? RETURNING id', id, u.area)) throw notFound();
   w.all('DELETE FROM issue_photos WHERE issue=?', id);
-  w.audit(u.id, u.id, 'issue-off');
+  w.audit(u.id, u.id, 'issue-off', u.area);
   w.sendArea(u.area, 'issues', false, id);
   return {};
 }
@@ -71,9 +71,9 @@ export function addPhoto(w, u, issue, id, { data, type }) {
 }
 export const nextCleanUp = w => (w.one('SELECT MIN(created) t FROM issue_photos WHERE place IS NULL').t ?? Infinity) + DAY;
 export const cleanUp = w => w.all('DELETE FROM issue_photos WHERE place IS NULL AND created<=?', now() - DAY);
-/** Only for members of the ward. Kept briefly on the phone, so that a removed photo is soon gone there too. */
+/** Only for members of the ward, and coordinators. Kept briefly on the phone, so that a removed photo is soon gone there too. */
 export function photo(w, u, id, request) {
-  const p = w.one('SELECT type, data FROM issue_photos WHERE id=? AND area=? AND place IS NOT NULL', id, u.area);
+  const p = w.one('SELECT type, data FROM issue_photos WHERE id=? AND (area=? OR ?) AND place IS NOT NULL', id, u.area, u.coordinator);
   if (!p) throw notFound();
   // After that the phone only asks whether the photo still exists, and does not download it again.
   const headers = { 'Content-Type': p.type, 'Cache-Control': 'private, max-age=600', ETag: `"${id}"` };

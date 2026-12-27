@@ -12,7 +12,7 @@ const el = $('#report');
 let draft, map, marker;
 const telegram = () => S.me.telegram; // name of the group, or null
 const sosGoes = () => `${telegram() ? `your location and number to ${telegram()} on Telegram, and ` : ''}your location to all watch members`;
-const streetNames = () => [...new Set(S.area.streets.map(s => s.name))].sort();
+const streetNames = () => [...new Set(S.home.streets.map(s => s.name))].sort();
 export const newToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 
 export function openReport() {
@@ -40,7 +40,7 @@ export function openReport() {
     <div class="sticky"><button class="danger big">Send report</button></div></form>`;
   map = L.map('r-map', { attributionControl: true, zoomControl: true, scrollWheelZoom: false });
   map.attributionControl.setPrefix(false); tiles(map);
-  const c = draft.fix ? [draft.fix.lat, draft.fix.lon] : S.area.boundary[0].reduce((a, p) => [a[0] + p[0] / S.area.boundary[0].length, a[1] + p[1] / S.area.boundary[0].length], [0, 0]);
+  const c = draft.fix ? [draft.fix.lat, draft.fix.lon] : S.home.boundary[0].reduce((a, p) => [a[0] + p[0] / S.home.boundary[0].length, a[1] + p[1] / S.home.boundary[0].length], [0, 0]);
   map.setView(c, draft.fix ? 17 : 13);
   marker = L.marker(c, { draggable: true, autoPan: true, icon: L.divIcon({ className: 'pin', iconSize: [30, 30], html: '!' }) });
   if (draft.fix) marker.addTo(map);

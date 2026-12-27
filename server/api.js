@@ -49,12 +49,13 @@ async function confirm(w, u, password, message) {
 const visitor = (w, request) => w.lookup(network(request.headers.get('CF-Connecting-IP')));
 
 const setting = (w, name) => Number(w.env[name]);
-/** The setup code works in each ward until that ward has its first coordinator. */
-const setupOpen = (w, ward) => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users WHERE coordinator=1 AND area=? LIMIT 1', ward);
+/** The setup code makes the very first coordinator. After that coordinators make others, in every ward. */
+const setupOpen = w => !!w.env.SETUP_CODE && !w.one('SELECT 1 FROM users WHERE coordinator=1 LIMIT 1');
+const CHANGED = 1798300000; // since then coordinators work in all wards. Members from before get to see that once.
 const area = u => areas.get(u.area);
 const known = (u, section) => { if (!area(u).sections.has(section)) throw notFound(); return section; };
 const mySections = (w, user) => w.all('SELECT section_id FROM members WHERE user_id=?', user).map(m => m.section_id);
-const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, pin: u.temp ? null : w.pin(u), coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), patrols: u.walks, badge: badge(u.walks),
+const meDto = (w, u) => ({ id: u.id, area: u.area, first: u.first, last: u.last, name: short(u), phone: u.phone, house: u.house, street: u.street, status: u.status, pin: u.temp ? null : w.pin(u), coordinator: !!u.coordinator, mustChange: !!u.temp, sections: mySections(w, u.id), notice: u.created < CHANGED, patrols: u.walks, badge: badge(u.walks),
   telegram: u.status === 'active' && !u.temp ? telegram.group(w, u.area)?.title ?? null : null }); // where reports go
 /** Deletes a member with everything that is theirs. Used by members themselves and by coordinators. */
 function removeMember(w, u) {
@@ -69,6 +70,24 @@ function removeMember(w, u) {
   w.people.delete(u.id);
   w.disconnect(u.id);
   w.sendArea(u.area, 'bookings');
+}
+/** To another ward, by a coordinator, who has checked the new address. Patrols, badges and reports stay; sections and coming shifts belong to the old ward and go. */
+function moveMember(w, u, m, to, details, c, match) {
+  const from = m.area;
+  w.endPatrol(m.id);
+  w.ctx.storage.transactionSync(() => {
+    w.all('DELETE FROM members WHERE user_id=?', m.id);
+    w.all('DELETE FROM bookings WHERE user_id=? AND start>?', m.id, now() - SLOT);
+    w.all('UPDATE users SET area=?, house=?, street=?, sealed=?, street_listed=?, gps_distance=NULL, gps_accuracy=NULL, gps_at=NULL WHERE id=?', to, c.house, c.street, c.sealed, match ? 1 : 0, m.id);
+    w.audit(u.id, m.id, 'move-out', from);
+    w.audit(u.id, m.id, 'move-in', to);
+  });
+  w.people.set(m.id, details);
+  w.setPlace(m.id, { area: to });
+  w.sendArea(from, 'bookings');
+  w.send([m.id], 'me');
+  if (['pending', 'unverified'].includes(m.status)) push.askApproval(w, w.user(m.id));
+  return {};
 }
 const dutyDto = (w, d) => ({ user: d.patrol.user_id, name: d.name, badge: w.badge(d.patrol.user_id), section: d.patrol.section_id, started: d.patrol.started, ends: d.patrol.ends, shiftEnds: d.patrol.ends - GRACE });
 function goodFix(w, f) {
@@ -108,12 +127,14 @@ const findReport = (w, token) => TOKEN.test(token) ? w.one('SELECT * FROM incide
 
 // ================================================================ routes
 // [method, path, who may use it, handler]. "auth" and "user" also limit how often it can be used per minute.
-const OPEN = null, ANY = { active: false }, ACTIVE = {}, COORDINATOR = { coordinator: true };
+const OPEN = null, ANY = { active: false }, ACTIVE = {}, WARD = { ward: true }, COORDINATOR = { coordinator: true, ward: true };
+// With "ward" the route is about one ward, and a coordinator can ask for any of them with the header X-Ward; u.area is then that ward.
+// Everything else, such as bookings, check-in, SOS and reports, always belongs to the ward where someone lives.
 const routes = [
   ['GET', '/api/config', OPEN, ({ w }) => ({
 
     encrypted: !!w.vault, pushKey: w.push?.open ?? null, testMode: w.env.TEST_MODE === 'true', maxPerSlot: setting(w, 'MAX_PER_SLOT'), bookingDaysAhead: setting(w, 'BOOKING_DAYS_AHEAD'),
-    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city, province: file.province, setup: setupOpen(w, file.id) }))
+    areas: [...areas.values()].map(({ file }) => ({ id: file.id, name: file.name, city: file.city, province: file.province, setup: setupOpen(w) }))
   })],
   ['GET', '/api/areas/:id', OPEN, ({ p }) => { if (!areas.has(p.id)) throw notFound(); return areas.get(p.id).file; }],
 
@@ -197,8 +218,8 @@ const routes = [
 
   ['POST', '/api/me/coordinator', ANY, async ({ w, u, b }) => {
     const right = await sameText(text(b.value).toUpperCase(), text(w.env.SETUP_CODE).toUpperCase());
-    if (!right || !setupOpen(w, u.area) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
-    w.audit(u.id, u.id, 'setup');
+    if (!right || !setupOpen(w) || ['suspended', 'rejected'].includes(u.status)) throw new Fail('That setup code is not valid.');
+    w.audit(u.id, u.id, 'setup', u.area);
     return meDto(w, w.full(w.one("UPDATE users SET coordinator=1, status='active', pin=NULL WHERE id=? RETURNING *", u.id)));
   }, 'auth'],
 
@@ -234,7 +255,7 @@ const routes = [
   }, 'auth'],
 
   // ---------------------------------------------------------------- sections
-  ['GET', '/api/sections', ACTIVE, ({ w, u }) => {
+  ['GET', '/api/sections', WARD, ({ w, u }) => {
     const count = (query, ...values) => new Map(w.all(query, ...values).map(r => [r.id, r.n]));
     const members = count("SELECT m.section_id id, COUNT(*) n FROM members m JOIN users u ON u.id=m.user_id WHERE u.status='active' GROUP BY m.section_id");
     const booked = count('SELECT section_id id, COUNT(DISTINCT start) n FROM bookings WHERE start>=? AND start<? GROUP BY section_id', slotOf(now()), now() + DAY);
@@ -252,7 +273,7 @@ const routes = [
     w.sendArea(u.area, 'bookings');
     return {};
   }],
-  ['GET', '/api/sections/:id/day', ACTIVE, ({ w, u, p, url }) => {
+  ['GET', '/api/sections/:id/day', WARD, ({ w, u, p, url }) => {
     const date = url.searchParams.get('date') ?? '', from = /^\d{4}-\d\d-\d\d$/.test(date) ? Date.parse(`${date}T00:00:00+02:00`) / 1000 : NaN;
     known(u, p.id);
     if (!Number.isFinite(from)) throw new Fail('Choose a day.');
@@ -263,8 +284,9 @@ const routes = [
       start, people: rows.filter(r => r.start === start).map(r => ({ booking: r.id, name: w.name(r.user_id), badge: badge(r.walks), me: r.user_id === u.id, checkedIn: !!r.checked_in }))
     }));
   }],
-  ['GET', '/api/sections/:id/log', ACTIVE, ({ w, u, p }) => {
-    if (!mySections(w, u.id).includes(p.id)) throw new Fail('Join this section to see its patrols.', 403);
+  ['GET', '/api/sections/:id/log', WARD, ({ w, u, p }) => {
+    known(u, p.id);
+    if (!u.coordinator && !mySections(w, u.id).includes(p.id)) throw new Fail('Join this section to see its patrols.', 403);
     return w.all(`SELECT p.id, p.user_id, p.started, p.ended, p.note, p.streets_walked walked, p.streets_total total
       FROM patrols p JOIN users u ON u.id=p.user_id WHERE p.section_id=? AND p.ended IS NOT NULL ORDER BY p.started DESC LIMIT 15`, p.id)
       .map(({ user_id, ...r }) => ({ ...r, name: w.name(user_id), badge: w.badge(user_id) }));
@@ -302,11 +324,11 @@ const routes = [
   }],
 
   // ---------------------------------------------------------------- duty
-  ['GET', '/api/duty', ACTIVE, ({ w, u }) => {
+  ['GET', '/api/duty', WARD, ({ w, u }) => {
     const mine = w.onDuty(u.id), duty = w.patrolling(u.area), sections = new Set(mySections(w, u.id));
     return {
       me: mine && dutyDto(w, mine), coverage: mine && w.coverage(mine), people: duty.map(d => dutyDto(w, d)),
-      // Live positions only for sections this member belongs to. Coordinators see their whole ward.
+      // Live positions only for sections this member belongs to. Coordinators see the whole ward.
       positions: duty.filter(d => d.position && (u.coordinator || sections.has(d.patrol.section_id)))
         .map(d => ({ user: d.patrol.user_id, name: d.name, section: d.patrol.section_id, position: d.position, walked: w.walked(d) }))
     };
@@ -329,7 +351,7 @@ const routes = [
   ['GET', '/api/weather', ACTIVE, async ({ w, u }) => await forecast(w, u.area) ?? { hours: null }],
 
   // ---------------------------------------------------------------- incidents
-  ['GET', '/api/incidents', ACTIVE, ({ w, u }) => {
+  ['GET', '/api/incidents', WARD, ({ w, u }) => {
     const photos = Object.groupBy(w.all('SELECT p.token, p.id FROM photos p JOIN incidents i ON i.token=p.token WHERE i.area=? ORDER BY p.created', u.area), p => p.token);
     return w.all('SELECT * FROM incidents WHERE area=? ORDER BY created DESC LIMIT 100', u.area).map(i => {
       const mine = i.user_id === u.id;
@@ -352,7 +374,7 @@ const routes = [
       ON CONFLICT(token) DO NOTHING RETURNING id`, b.token, u.area, at.lat === undefined ? null : area(u).nearestSection(at.lat, at.lon, 150), u.id, b.type, clip(b.text, 2000) ?? '',
       clip(b.people, 500), clip(b.vehicle, 300), clip(b.direction, 300), clip(b.street, 200), b.inProgress ? 1 : 0, b.weapons ? 1 : 0, at.lat ?? null, at.lon ?? null, at.accuracy ?? null, now());
     if (added) {
-      w.sendArea(u.area, 'incident', b.token, true, u.id);
+      w.sendArea(u.area, 'incident', b.token, true, u.id, u.area);
       telegram.enqueue(w, u.area, b.token, 'report', b);
       for (const { id } of w.all('SELECT id FROM photos WHERE token=? ORDER BY created', b.token)) telegram.enqueue(w, u.area, b.token, 'photo', { ref: id });
     }
@@ -378,7 +400,7 @@ const routes = [
       w.all('INSERT INTO photo_data(id,data) VALUES(?,?)', id, data);
       w.all('INSERT INTO photos(id,token,user_id,type,created) VALUES(?,?,?,?,?)', id, p.token, u.id, type, now());
     });
-    if (w.one('SELECT 1 FROM incidents WHERE token=?', p.token)) { w.sendArea(u.area, 'incident', p.token, false, u.id); telegram.enqueue(w, u.area, p.token, 'photo', { ref: id }); } else w.schedule();
+    if (w.one('SELECT 1 FROM incidents WHERE token=?', p.token)) { w.sendArea(u.area, 'incident', p.token, false, u.id, u.area); telegram.enqueue(w, u.area, p.token, 'photo', { ref: id }); } else w.schedule();
     return { id };
   }, 'user'],
   // Only while the report is still being written. Once it is sent, its photos stay as evidence.
@@ -387,16 +409,16 @@ const routes = [
     w.deletePhoto(p.id); w.schedule();
     return {};
   }],
-  ['POST', '/api/incidents/:token/close', ACTIVE, ({ w, u, p, b }) => {
+  ['POST', '/api/incidents/:token/close', WARD, ({ w, u, p, b }) => {
     if (!w.one('UPDATE incidents SET closed=?, outcome=? WHERE token=? AND area=? AND closed IS NULL AND (user_id=? OR ?) RETURNING id', now(), clip(b.outcome, 500), p.token, u.area, u.id, u.coordinator)) throw notFound();
-    w.sendArea(u.area, 'incident', p.token, false, u.id);
+    w.sendArea(u.area, 'incident', p.token, false, u.id, u.area);
     const i = w.one('SELECT type, sent FROM incidents WHERE token=?', p.token); // the group only hears about the end of an SOS it was told about
     if (i.type === 'emergency' && (i.sent || telegram.waiting(w, p.token))) telegram.enqueue(w, u.area, p.token, 'closed', { ref: u.id });
     return {};
   }],
 
-  // ---------------------------------------------------------------- known issues, for the member's own ward only
-  ['GET', '/api/issues', ACTIVE, ({ w, u }) => issues.list(w, u)],
+  // ---------------------------------------------------------------- known issues, for the member's own ward only, and for coordinators
+  ['GET', '/api/issues', WARD, ({ w, u }) => issues.list(w, u)],
   ['GET', '/api/issues/photos/:photo', ACTIVE, ({ w, u, p, request }) => issues.photo(w, u, p.photo, request)],
   ['POST', '/api/issues/:id', COORDINATOR, ({ w, u, p, b }) => issues.save(w, u, p.id, b), 'user'],
   ['POST', '/api/issues/:id/remove', COORDINATOR, ({ w, u, p }) => issues.remove(w, u, p.id), 'user'],
@@ -411,7 +433,7 @@ const routes = [
   }, 'user'],
   ['POST', '/api/coordinator/telegram/finish', COORDINATOR, async ({ w, u, url }) => {
     await telegram.finishLink(w, u.area, url.origin);
-    w.audit(u.id, u.id, 'telegram');
+    w.audit(u.id, u.id, 'telegram', u.area);
     w.sendArea(u.area, 'me');
     return telegram.linkState(w, u.area);
   }, 'user'],
@@ -419,7 +441,7 @@ const routes = [
     await confirm(w, u, b.password, 'Your password is wrong.');
     if (!w.user(u.id)?.coordinator) throw notFound();
     telegram.unlink(w, u.area);
-    w.audit(u.id, u.id, 'telegram-off');
+    w.audit(u.id, u.id, 'telegram-off', u.area);
     w.sendArea(u.area, 'me');
     return telegram.linkState(w, u.area);
   }, 'user'],
@@ -436,26 +458,29 @@ const routes = [
     return history(w, m);
   }],
   ['GET', '/api/coordinator/log', COORDINATOR, async ({ w, u }) => {
-    const names = new Map(), rows = w.all('SELECT * FROM audit ORDER BY id DESC LIMIT 1000');
-    for (const a of rows) if (a.who) { const kept = await w.keptName(a); names.set(a.target, kept?.area === u.area ? kept.name : null); }
-    const name = id => { if (!names.has(id)) { const m = w.user(id); names.set(id, m && m.area === u.area ? `${m.first} ${m.last}` : null); } return names.get(id); };
-    return rows.map(a => ({ at: a.at, what: a.what, by: name(a.by), target: name(a.target) })).filter(a => a.by || a.target).slice(0, 300);
+    const people = new Map(), rows = w.all('SELECT * FROM audit WHERE area=? OR area IS NULL ORDER BY id DESC LIMIT 1000', u.area);
+    for (const a of rows) if (a.who) people.set(a.target, await w.keptName(a));
+    const find = id => { if (!people.has(id)) { const m = w.user(id); people.set(id, m && { name: `${m.first} ${m.last}`, area: m.area }); } return people.get(id); };
+    // Older rows do not say which ward they were about. Then it was the ward of the people in them.
+    return rows.filter(a => a.area || [a.by, a.target].some(id => find(id)?.area === u.area)).map(a => ({ at: a.at, what: a.what, by: find(a.by)?.name ?? null, target: find(a.target)?.name ?? null })).filter(a => a.by || a.target).slice(0, 300);
   }],
-  // Corrects a misspelled street or a wrong house number. The member stays in this ward, so the street has to be here, or be marked as not on the map.
+  // Corrects a misspelled street or a wrong house number, or with "ward" moves someone to another ward. The street has to be in that ward, or be marked as not on the map.
   ['POST', '/api/coordinator/members/:id/address', COORDINATOR, async ({ w, u, p, b }) => {
-    const house = text(b.house), typed = text(b.street), m = w.user(p.id);
-    if (!m || m.area !== u.area) throw notFound();
+    const house = text(b.house), typed = text(b.street), m = w.user(p.id), to = b.ward === undefined ? area(u) : areas.get(b.ward);
+    if (!m || m.area !== u.area || !to) throw notFound();
+    const moves = to !== area(u);
     if (!house || house.length > 40 || typed.length < 2 || typed.length > 80) throw new Fail('Enter the house number and street.');
-    const match = area(u).file.streets.find(s => s.name.toLowerCase() === typed.toLowerCase())?.name, street = match ?? typed;
+    const match = to.file.streets.find(s => s.name.toLowerCase() === typed.toLowerCase())?.name, street = match ?? typed;
     if (!match && b.unlisted !== true) throw new Fail('Choose the street from the list.');
-    if (house === m.house && street === m.street) return {};
+    if (!moves && house === m.house && street === m.street) return {};
     const details = { ...w.people.get(m.id), house, street }, c = await w.columns(m.id, details);
     const still = w.user(m.id); // both may have changed while the details were being encrypted
     if (!still || still.area !== u.area || !w.user(u.id)?.coordinator) throw notFound();
+    if (moves) return moveMember(w, u, still, to.file.id, details, c, match);
     // The distance was measured to the old street. The member's position is not kept, so it cannot be measured again.
     w.all('UPDATE users SET house=?, street=?, sealed=?, street_listed=?, gps_distance=CASE WHEN ? THEN gps_distance END WHERE id=?', c.house, c.street, c.sealed, match ? 1 : 0, street === m.street ? 1 : 0, m.id);
     w.people.set(m.id, details);
-    w.audit(u.id, m.id, 'address');
+    w.audit(u.id, m.id, 'address', u.area);
     w.send([m.id], 'me');
     return {};
   }, 'user'],
@@ -482,12 +507,13 @@ const routes = [
     };
     const [from, change] = Object.hasOwn(actions, p.action) ? actions[p.action] : [[]];
     if (!from.includes(m.status)) throw new Fail('That is not possible for this member right now. Reload and try again.', 409);
-    if (p.action === 'delete') { w.audit(u.id, m.id, 'delete', who); removeMember(w, m); return {}; }
+    if (p.action === 'delete') { w.audit(u.id, m.id, 'delete', u.area, who); removeMember(w, m); return {}; }
     if (pass) {
       w.all('UPDATE users SET pass=?, stamp=?, temp=? WHERE id=?', pass, randomHex(12), now() + TEMPORARY, m.id);
       w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);
     } else w.all(`UPDATE users SET ${change}, pin=NULL WHERE id=?`, m.id);
-    w.audit(u.id, m.id, p.action === 'approve' && !m.gps_at ? 'approve-away' : p.action);
+    w.audit(u.id, m.id, p.action === 'approve' && !m.gps_at ? 'approve-away' : p.action, u.area);
+    if (['suspend', 'demote'].includes(p.action)) w.setPlace(m.id, { view: null });
     if (['approve', 'reject'].includes(p.action)) push.tellDecision(w, m.id);
     if (p.action === 'suspend') {
       w.all('DELETE FROM bookings WHERE user_id=? AND start>?', m.id, now());
@@ -530,6 +556,8 @@ export async function handle(w, request) {
   // Read the body before looking up the member, so nothing can change in between.
   const b = (json && await request.json().catch(() => null)) || {};
   const u = route.who && await member(w, request, route.who);
+  const ward = request.headers.get('X-Ward');
+  if (ward && route.who?.ward && u.coordinator) { if (!areas.has(ward)) throw notFound(); u.area = ward; }
   if (route.limit === 'user') limitMember(w, u.id);
   const result = await route.run({ w, u, b, url, request, p: route.path.exec(url.pathname).groups ?? {} });
   return result instanceof Response ? result : Response.json(result);

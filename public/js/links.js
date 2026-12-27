@@ -9,7 +9,7 @@ $('#dialog').addEventListener('click', e => { if (e.target.closest('[data-leave]
 // ---------------------------------------------------------------- calendar
 const stamp = t => new Date(t * 1000).toISOString().replace(/[-:]|\.\d+/g, '');
 export function toCalendar({ section: id, start, end }) {
-  const { name } = section(id), google = new URLSearchParams({ action: 'TEMPLATE', text: `Patrol: ${name}`, dates: `${stamp(start)}/${stamp(end)}`, location: [name, S.area.name, S.area.city].filter(Boolean).join(', '),
+  const { name } = section(id), google = new URLSearchParams({ action: 'TEMPLATE', text: `Patrol: ${name}`, dates: `${stamp(start)}/${stamp(end)}`, location: [name, S.home.name, S.home.city].filter(Boolean).join(', '),
     details: `Check in with Watch It once you are in your section. You can check in 15 minutes early.\n${location.origin}` });
   return ask({ title: 'Add to calendar', text: `${name}, ${day(start)}, ${time(start)} to ${time(end)}.`, ok: null, cancel: 'Close',
     body: html`<div class="stack">${out(`https://calendar.google.com/calendar/render?${google}`, 'Google Calendar')}${out(`/api/calendar/shift.ics?${new URLSearchParams({ section: id, from: start, to: end })}`, 'Apple, Outlook or other')}</div>

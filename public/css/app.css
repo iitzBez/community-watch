@@ -344,3 +344,12 @@ progress::-webkit-progress-bar { background: var(--fill); } progress::-webkit-pr
 .issue .armed { background: var(--red); color: #fff; border-radius: 8px; padding: 6px 10px 4px; } .issue .meta { margin-top: 6px; }
 .types.three { grid-template-columns: 1fr 1fr 1.3fr; } #issue h2 { border-top: 1px solid var(--line); padding-top: 12px; }
 #issue .two label { min-width: 0; }
+
+/* Wards: which one is on the screen, and the note while it is not the member's own */
+.wardbtn { width: 100%; justify-content: space-between; text-align: left; background: var(--panel); color: var(--ink); border: 1.5px solid var(--line); padding: 7px 12px 5px; margin: 0 0 12px; gap: 12px; }
+.wardbtn small { display: block; font-weight: 400; font-size: .9rem; color: var(--soft); } .wardbtn em { font-style: normal; font-weight: 700; color: var(--brand); white-space: nowrap; }
+.card > .wardbtn { margin: 10px 0 8px; }
+.away { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 0 66px 12px 0; padding: 9px 12px; border-radius: 11px; background: var(--fill); border-left: 5px solid var(--brand); } .away p { margin: 0; flex: 1 1 150px; }
+.myward b { display: block; font-size: 1.15rem; } .myward + .hint { margin-top: 4px; }
+.secretname { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+body:not([data-view=map]) #view > .away ~ h1 { min-height: 0; margin-right: 0; }

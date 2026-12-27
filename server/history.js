@@ -1,4 +1,4 @@
-// What a member has done since joining: finished patrols and booked hours that were missed. For the member's own profile and for the coordinators of the ward.
+// What a member has done since joining: finished patrols and booked hours that were missed. For the member's own profile and for coordinators.
 import { areas } from './areas.js';
 import { now, slotOf, SLOT, EARLY } from './util.js';
 
@@ -20,7 +20,8 @@ export function addStreets(w) {
 }
 
 export function history(w, u) {
-  const at = id => { const s = areas.get(u.area).sections.get(id); return { section: s ? id : null, name: s?.name ?? 'A former section' }; };
+  // Someone who moved keeps the patrols of the ward they lived in before. Those are named with that ward.
+  const at = id => { const a = [...areas.values()].find(a => a.sections.has(id)), here = a?.file.id === u.area; return { section: here ? id : null, name: !a ? 'A former section' : a.sections.get(id).name + (here ? '' : `, ${a.file.name}`) }; };
   const patrols = w.all('SELECT * FROM patrols WHERE user_id=? AND ended IS NOT NULL ORDER BY started DESC', u.id);
   // A half hour counts as completed when the member was checked in at some time during it. The one that is busy now does not count yet.
   // Bookings from the time when they were per hour count for that whole hour.

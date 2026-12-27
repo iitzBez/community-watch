@@ -1,6 +1,6 @@
-import { passwordRules, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
+import { passwordRules, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural, visiting, liveMap } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
-import { initMap, drawMap, drawPeople, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
+import { initMap, showArea, drawMap, drawPeople, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
@@ -11,6 +11,7 @@ import { checkReminders, offerReminders, pause, turnOn, turnOff } from './remind
 import { Hub } from './hub.js';
 import { BADGES, badgeAt, foil, who } from './badges.js';
 import { issueCard, issueOpen, openIssue, closeIssue } from './issues.js';
+import { wardButton, chooseWard, moveDialog } from './wards.js';
 import { openPocket, closePocket, pocketOpen } from './pocket.js';
 
 let hub, stopFollowing, wakeLock, joined = false;
@@ -21,7 +22,7 @@ const view = $('#view');
 async function boot() {
   try { S.config = await api('/config'); store.set('config', S.config); } catch { S.config = store.get('config'); }
   if (!S.config) { $('#gate').innerHTML = html`<div class="page"><h1>No connection</h1><p>Check your signal, then reload.</p><button class="primary big" data-act="reload">Reload</button></div>`; return; }
-  try { S.me = await api('/me'); store.set('me', S.me); }
+  try { const old = store.get('me'); S.me = await api('/me'); store.set('me', S.me); if (old?.id === S.me.id) moved(old); }
   catch (e) { S.me = e.status === 0 || e.status >= 500 ? store.get('me') : null; if (!S.me) store.set('me', null); }
   await enter();
   offerInstall();
@@ -30,9 +31,12 @@ async function boot() {
 /** Shows the right screen for the member's status. Called again whenever that status changes. */
 export async function enter() {
   const id = S.me?.area ?? S.config.areas[0].id;
-  if (S.area?.id !== id) {
-    try { S.area = await api(`/areas/${id}`); store.set('area', S.area); } catch { S.area = store.get('area'); }
-  }
+  if (S.home?.id !== id) {
+    const before = S.home;
+    try { S.home = await api(`/areas/${id}`); store.set('area', S.home); } catch { S.home = store.get('area'); }
+    if (before) { S.bookings = []; S.duty = { ...S.duty, me: null }; } // moved: these belonged to the old ward
+    openWard(S.home);
+  } else if (!S.me?.coordinator) goHome();
   drawTestBar();
   const active = S.me?.status === 'active' && !S.me.mustChange;
   $('#gate').hidden = active; $('#shell').hidden = !active;
@@ -46,8 +50,9 @@ export async function enter() {
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; under = old.up ?? []; }
-  if (['#approvals', '#away'].includes(location.hash)) {
-    if (location.hash === '#away') showAway(); // opened with a tap on the notification about a new member
+  const [hash, ward] = location.hash.split('=');
+  if (['#approvals', '#away'].includes(hash)) {
+    if (hash === '#away') showAway(); // opened with a tap on the notification about a new member
     history.replaceState(history.state, '', '/');
     if (S.me.coordinator) { S.view = 'coordinator'; S.section = null; S.choosing = false; under = [PROFILE]; }
   }
@@ -57,11 +62,47 @@ export async function enter() {
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
+  if (ward && S.view === 'coordinator') await showWard(ward).catch(e => toast(e.message, 'bad'));
   ui.ready = true; checkInFirst(true); draw(); celebrate();
   checkReminders(true).then(() => { draw(); return offerReminders(draw); });
-  zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
+  if (!visiting()) zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
+  explain();
 }
+
+// ================================================================ wards: coordinators can look at and set up all of them
+/** Puts a ward on the screen. What was loaded belongs to the one before. */
+function openWard(area) {
+  if (S.area === area) return;
+  S.area = area;
+  if (!joined) return;
+  under = S.view === 'coordinator' ? [PROFILE] : [];
+  S.section = null; S.choosing = S.live = false;
+  S.incidents = []; S.stats = {}; S.walked = {}; S.duty = { ...S.duty, people: [], positions: [] };
+  ui.picked.clear(); Object.assign(ui, { slots: null, section: null, log: {}, members: null, history: {}, audit: null, telegram: null, link: null, issues: null });
+  view.scrollTop = 0;
+  showArea(); hub?.send('View', S.area.id).catch(() => {});
+  ui.fit = true; load(S.view); visited(); refreshAll();
+}
+const goHome = () => { if (visiting()) openWard(S.home); };
+async function showWard(id) {
+  if (id === S.area.id) return;
+  if (id !== S.home.id && S.duty.me) return toast('End your patrol before you look at another ward.', 'bad');
+  openWard(id === S.home.id ? S.home : await api(`/areas/${id}`));
+}
+/** Tells a member that a coordinator moved them. old: how they were known on this phone. */
+function moved(old) {
+  const to = S.config.areas.find(a => a.id === S.me.area);
+  if (old.area !== S.me.area && old.status === 'active' && to) toast(`You now belong to ${to.name}, ${cityOf(to)}. Choose a section there.`);
+}
+/** Once, for members who joined when coordinators only saw their own ward. */
+async function explain() {
+  const key = `wards ${S.me.id}`;
+  if (!S.me.notice || store.get(key) || $('#dialog').open || here?.report) return;
+  store.set(key, 1);
+  await ask({ title: 'A change to who sees your details', text: 'Coordinators now help in every ward, not only their own. So coordinators of other wards can also see your name, address, number and patrols, and where you are while you are checked in. Other members see no more than before.', ok: 'I understand', cancel: null });
+}
+const mySections = () => S.me.sections.filter(id => S.area.sections.some(s => s.id === id));
 
 function leave() {
   if (!joined) return;
@@ -78,23 +119,26 @@ async function connect() {
   });
   hub.on('duty', loadDuty);
   hub.on('bookings', loadBookings);
-  hub.on('waiting', async name => {
-    if (S.reminders !== 'on') toast(`${name} is waiting for approval.`); // otherwise the notification says so
-    if (S.view === 'coordinator') { ui.members = await api('/coordinator/members').catch(() => ui.members); draw(); }
+  hub.on('waiting', async (name, ward) => {
+    const other = ward !== S.home.id && S.config.areas.find(a => a.id === ward);
+    if (S.reminders !== 'on') toast(`${name} is waiting for approval${other ? ` in ${other.name}` : ''}.`); // otherwise the notification says so
+    if (S.view === 'coordinator' && ward === S.area.id) { ui.members = await api('/coordinator/members').catch(() => ui.members); draw(); }
   });
-  hub.on('me', async () => { S.me = await api('/me'); store.set('me', S.me); if (!S.me.coordinator) S.live = false; await enter(); if (joined) await loadDuty(); }); // which positions someone may see can have changed
+  hub.on('me', async () => { const old = S.me; S.me = await api('/me'); moved(old); store.set('me', S.me); if (!S.me.coordinator) S.live = false; await enter(); if (joined) await loadDuty(); }); // which positions someone may see can have changed
   hub.on('position', (user, name, sectionId, position, walked) => {
+    if (!S.area.sections.some(s => s.id === sectionId)) return; // from their own ward, while another one is on the screen, or the other way round
     const p = S.duty.positions.find(p => p.user === user);
     if (p) Object.assign(p, { position, walked, section: sectionId }); else S.duty.positions.push({ user, name, walked, section: sectionId, position });
-    if (!S.live) return drawPeople();
+    if (!liveMap()) return drawPeople();
     draw(); drawMap();
   });
-  hub.on('incident', async (token, isNew, by) => {
-    await loadIncidents();
-    const i = S.incidents.find(i => i.token === token);
+  hub.on('incident', async (token, isNew, by, ward) => {
+    const here = ward === S.area.id;
+    if (here) await loadIncidents();
+    const i = (here ? S.incidents : isNew ? await api('/incidents', undefined, { ward }) : []).find(i => i.token === token), other = !here && S.config.areas.find(a => a.id === ward); // an SOS at home is heard while another ward is on the screen
     if (isNew && i && by !== S.me.id) {
       navigator.vibrate?.([400, 150, 400]); beep([[880, .2], [0, .08], [880, .2], [0, .08], [1175, .35]]);
-      toast(`${i.typeName}${i.section ? ` in ${section(i.section).name}` : ''}. Reported by ${i.by}.`, 'alarm', canGo(i) && !pocketOpen() && { label: 'Take me there', run: () => takeMeThere(i) });
+      toast(`${other ? `${other.name}: ` : ''}${i.typeName}${section(i.section) ? ` in ${section(i.section).name}` : ''}. Reported by ${i.by}.`, 'alarm', canGo(i) && !pocketOpen() && { label: 'Take me there', run: () => takeMeThere(i) });
     }
   });
   hub.on('issues', async (isNew, id) => {
@@ -104,7 +148,7 @@ async function connect() {
   });
   const online = on => { S.online = on; draw(); };
   hub.onreconnecting(() => online(false));
-  hub.onreconnected(() => { online(true); refreshAll(); });
+  hub.onreconnected(() => { online(true); if (visiting()) hub.send('View', S.area.id).catch(() => {}); refreshAll(); });
   // Several failed tries may mean this phone was signed out elsewhere, for example after a password change.
   hub.onrefused = () => api('/me').catch(e => { if (e.status === 401) { store.set('me', null); location.reload(); } });
   online(await hub.start());
@@ -117,12 +161,13 @@ setInterval(() => { if (joined && !document.hidden) weather(); }, 15 * 60000);
 async function loadStats() {
   const r = await api('/sections');
   S.stats = Object.fromEntries(r.sections.map(s => [s.id, s])); S.walked = r.walked;
-  S.me.sections = r.sections.filter(s => s.mine).map(s => s.id);
+  if (!visiting()) S.me.sections = r.sections.filter(s => s.mine).map(s => s.id);
 }
 async function loadDuty() {
   const before = S.duty.me;
   [S.duty] = await Promise.all([api('/duty'), loadStats()]);
   following(!!S.duty.me);
+  if (S.duty.me) goHome(); // checked in on another phone
   if (before && !S.duty.me) {
     if (before.shiftEnds - now() < 60) S.bookings = S.bookings.filter(b => b.start + SLOT > before.shiftEnds); // the shift is over, also on a phone whose clock is a little behind
     ui.log = {}; checkInFirst(); toast('Your patrol has ended. Your location is no longer shared.');
@@ -139,7 +184,7 @@ async function loadMe() {
 const loadIssues = async () => { ui.issues = await api('/issues').catch(() => Array.isArray(ui.issues) ? ui.issues : { failed: true }); draw(); };
 /** How many items this phone has not shown yet. Looking at the open list counts as seeing them. */
 function newIssues() {
-  if (!Array.isArray(ui.issues)) return 0;
+  if (!Array.isArray(ui.issues) || visiting()) return 0;
   const seen = store.get('issues') ?? 0, last = Math.max(0, ...ui.issues.map(i => i.created));
   if (S.view === 'community' && ui.issuesOpen && !document.hidden) { if (last > seen) store.set('issues', last); return 0; }
   return ui.issues.filter(i => i.created > seen).length;
@@ -155,7 +200,7 @@ async function loadSlots() {
   const slots = await api(`/sections/${id}/day?date=${date}`);
   if (id === shiftSection() && date === ui.date) ui.slots = slots;
 }
-const shiftSection = () => ui.section ??= S.section ?? S.me.sections[0] ?? S.area.sections[0].id;
+const shiftSection = () => ui.section ??= S.section ?? mySections()[0] ?? S.area.sections[0].id;
 
 // ================================================================ patrol: live location while on duty only
 function following(on) {
@@ -223,7 +268,7 @@ const length = slots => { const h = Math.floor(slots / 2), half = slots % 2; ret
 const until = p => now() < p.shiftEnds ? `until ${time(p.shiftEnds)}` : 'finishing now';
 /** On opening the app when it is time to check in, the map shows the check-in card, not a section that was looked at earlier. */
 function checkInFirst(starting) {
-  if (S.view !== 'map' || S.duty.me || !currentBooking() || !S.section || S.choosing && !starting) return;
+  if (visiting() || S.view !== 'map' || S.duty.me || !currentBooking() || !S.section || S.choosing && !starting) return;
   S.section = null; S.choosing = false; under = [];
   visited(); draw(); drawMap();
 }
@@ -254,7 +299,7 @@ function draw() {
   drawNav();
   document.body.dataset.view = S.view;
   document.body.classList.toggle('duty', !!S.duty.me);
-  const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${S.view !== 'map' && backArrow()}${views[S.view]()}`);
+  const out = String(html`${!S.online && html`<p class="offline">No connection. Trying again. You can still send a report.</p>`}${S.view !== 'map' && backArrow()}${visiting() && S.view !== 'map' && awayNote()}${views[S.view]()}`);
   if (out === drawn) return drawRadio();
   const y = view.scrollTop, cardY = $('.card', view)?.scrollTop, title = $('.card h1', view)?.textContent, key = (d, i) => d.id || i, open = new Set([...view.querySelectorAll('details')].map((d, i) => d.open && key(d, i)));
   const typed = $('#find')?.value, typedLog = $('#findlog')?.value;
@@ -286,12 +331,15 @@ function drawRadio() {
   patch();
 }
 
+/** On every screen of another ward, so that nobody mistakes it for their own. */
+const awayNote = () => html`<div class="away"><p>You are looking at <b>${S.area.name}</b>, ${cityOf(S.area)}.</p><button class="quiet small" data-act="home">Back to ${S.home.name}</button></div>`;
+
 const views = {
   // ------------------------------------------------------------ map
   map() {
     if (S.choosing) return chooseCard(S.section);
-    const top = html`<button class="iconbtn account" data-go="profile" aria-label="Your profile">${icon('user')}</button>${S.me.coordinator && !S.live && html`<button class="livebtn" data-act="live"><i></i>Live patrols <b>${S.duty.people.length}</b></button>`}`;
-    if (S.live) return html`${top}${liveCard()}`;
+    const top = html`<button class="iconbtn account" data-go="profile" aria-label="Your profile">${icon('user')}</button>${S.me.coordinator && !liveMap() && html`<button class="livebtn" data-act="live"><i></i>Live patrols <b>${S.duty.people.length}</b></button>`}`;
+    if (liveMap()) return html`${top}${liveCard()}`;
     if (S.section && S.section !== S.duty.me?.section) return html`${top}${sectionCard(S.section)}`;
     if (S.duty.me) return html`${top}${patrolCard()}`;
     const s = shifts()[0], cur = currentBooking();
@@ -312,14 +360,14 @@ const views = {
     const start = Date.parse(`${iso(now())}T12:00:00+02:00`) / 1000;
     const slots = (ui.slots ?? []).filter(s => s.start + SLOT > now());
     return html`<h1>Shifts</h1>
-      ${list.length > 0 && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}${weatherLine(s.start, s.end)}
+      ${list.length > 0 && !visiting() && html`<h2>Your shifts</h2><ul class="list">${list.map(s => html`<li>${tag(s.section)}<div><b>${day(s.start)}, ${time(s.start)} to ${time(s.end)}</b><br>${section(s.section).name}${weatherLine(s.start, s.end)}
         <div class="row"><button class="quiet small" data-act="calendar" data-start="${s.start}">${icon('shifts')} Add to calendar</button><button class="quiet small" data-act="cancel" data-ids="${s.ids.join()}">Cancel</button></div></div></li>`)}</ul>${credit()}${reminderNote()}`}
-      <h2>Book a shift</h2><p>Tap every half hour you want. You can check in 15 minutes early.</p>
+      ${visiting() ? html`<h2>Booked in ${S.area.name}</h2><p>You can see who walks when. Shifts can only be booked in your own ward.</p>` : html`<h2>Book a shift</h2><p>Tap every half hour you want. You can check in 15 minutes early.</p>`}
       <p class="label">Section in ${S.area.name}</p><div class="choices"><button data-go="sections">${tag(id)}<span><b>${section(id).name}</b><small>${streetNames(id)}</small></span><em>Change</em></button></div>
       <div class="days" role="group" aria-label="Day">${Array.from({ length: S.config.bookingDaysAhead + 1 }, (_, i) => start + i * 86400).map(t => html`<button data-act="day" data-date="${iso(t)}" aria-pressed="${String(iso(t) === ui.date)}"><span>${weekday(t)}</span><b>${dayNum(t)}</b></button>`)}</div>
       ${ui.slots ? html`<ul class="slots">${slots.map(s => {
-        const own = s.people.find(p => p.me), full = !own && s.people.length >= S.config.maxPerSlot, busyElsewhere = !own && S.bookings.some(b => b.start === s.start);
-        return html`<li class="${s.start % 3600 ? 'right' : ''}"><button data-act="slot" data-start="${s.start}" aria-pressed="${String(ui.picked.has(s.start))}" ${own || full || busyElsewhere ? 'disabled' : ''} class="${own ? 'own' : ''}">
+        const own = s.people.find(p => p.me), full = !own && s.people.length >= S.config.maxPerSlot, busyElsewhere = !visiting() && !own && S.bookings.some(b => b.start === s.start);
+        return html`<li class="${s.start % 3600 ? 'right' : ''}"><button data-act="slot" data-start="${s.start}" aria-pressed="${String(ui.picked.has(s.start))}" ${own || full || busyElsewhere || visiting() ? 'disabled' : ''} class="${own ? 'own' : ''}">
           <b>${time(s.start)}</b><span>${s.people.length ? s.people.map((p, i) => html`${i > 0 && ', '}${who(p.me ? { ...p, name: 'You' } : p)}`) : 'Nobody yet'}</span>
           <em>${own ? 'Booked' : full ? 'Full' : busyElsewhere ? 'You are in another section' : s.people.length === 1 ? 'Needs a partner' : ''}</em></button></li>`;
       })}</ul>` : html`<p>Loading</p>`}
@@ -328,7 +376,7 @@ const views = {
 
   // ------------------------------------------------------------ choose a section to book
   sections() {
-    const mine = S.me.sections, id = shiftSection();
+    const mine = mySections(), id = shiftSection();
     const row = s => html`<li data-find="${`${s.number} ${s.name} ${streetNames(s.id)}`.toLowerCase()}"><button data-act="choose" data-id="${s.id}" ${s.id === id ? html`aria-current="true"` : ''}>${tag(s.id)}<span><b>${s.name}</b><small>${streetNames(s.id)}</small></span></button></li>`;
     const group = (title, list) => list.length > 0 && html`<section><h3>${title}</h3><ul class="choices">${list.map(row)}</ul></section>`;
     return html`<h1>Choose a section</h1><label>Find a street or section<input id="find" type="search" autocomplete="off" enterkeyhint="search"></label>
@@ -351,7 +399,7 @@ const views = {
         ${l.top.length > 0 && html`<ol class="list board">${l.top.map(row)}</ol>`}
         ${l.place > l.top.length ? html`<p><b>You are in place ${l.place}</b> with ${plural(l.patrols, 'patrol')}. Place 20 has ${l.top.at(-1).patrols}.</p>` : l.place === 0 && l.top.length > 0 && html`<p>You are not on the board yet. Your next patrol can put you there.</p>`}
         <p class="meta">${COUNTS}</p>`}
-      ${!S.duty.me && html`<button class="primary big" data-go="shifts">Book a shift</button>`}</details>`;
+      ${!S.duty.me && !visiting() && html`<button class="primary big" data-go="shifts">Book a shift</button>`}</details>`;
   },
 
   // ------------------------------------------------------------ incidents
@@ -374,24 +422,25 @@ const views = {
   // ------------------------------------------------------------ profile
   profile() {
     const m = S.me;
-    return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}, ${S.area.name}<br>${m.phone}</p>
+    return html`<h1>${m.first} ${m.last}</h1><p>${m.house} ${m.street}<br>${m.phone}</p>
       ${m.coordinator && html`<div class="stack"><button class="primary big" data-go="coordinator">Manage members</button><button class="quiet big" data-act="live">Live patrols</button></div>`}
+      <h2>Your ward</h2><div class="myward"><b>${S.home.name}</b><span>${cityOf(S.home)}</span></div><p class="hint">Moving house? ${m.coordinator ? 'Change your own ward or that of others under Manage members.' : 'Ask a coordinator to change your address and ward.'}</p>${m.coordinator && html`<button class="quiet big" data-act="ward">Look at another ward</button>`}
       <h2>Your badge</h2>${myBadge()}
       <h2>Light or dark</h2><div class="switch" role="group" aria-label="Light or dark">${[['light', 'Light'], ['dark', 'Dark'], ['phone', 'Automatic']].map(([k, v]) => html`<button data-act="look" data-id="${k}" aria-pressed="${String(window.look.value === k)}">${v}</button>`)}</div>
       <h2>Your patrols</h2>${historyOf('me')}
-      <h2>Your sections in ${S.area.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
+      <h2>Your sections in ${S.home.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
       <h2>${m.coordinator ? 'Notifications' : 'Shift reminders'}</h2>${S.reminders === 'on' ? html`<p>On. This phone ${m.coordinator && 'tells you when a new member waits for approval, and '}reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
         <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show reminders. Use Chrome on Android, or Safari on an iPhone.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
-      <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, with members of that section and the coordinators of your ward. It is never stored.</p>
+      <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, with members of that section and coordinators. It is never stored.</p>
       <div class="stack"><button class="quiet big" data-act="password">Change password</button><button class="quiet big" data-act="others">Sign out my other devices</button><button class="quiet big" data-act="logout">Sign out</button><button class="quiet big bad" data-act="delete">Delete my account</button></div>`;
   },
 
   // ------------------------------------------------------------ coordinator
   coordinator() {
-    if (!ui.members) return html`<h1>Members</h1><p>Loading</p>`;
+    if (!ui.members) return html`<h1>Members</h1>${wardButton()}<p>Loading</p>`;
     const waiting = ui.members.filter(m => m.status === 'pending'), rest = ui.members.filter(m => m.status !== 'pending').sort((a, b) => `${a.first} ${a.last}`.localeCompare(`${b.first} ${b.last}`));
     const act = (m, a, label, cls = 'quiet') => html`<button class="${cls} small" data-act="member" data-id="${m.id}" data-do="${a}">${label}</button>`;
     // Opens WhatsApp with a message ready to send. It does not say what the person should answer, so that the answer proves something.
@@ -401,16 +450,16 @@ const views = {
     // One line per member; tapping it opens the rest.
     const row = m => html`<details class="person" id="m-${m.id}" data-find="${`${m.first} ${m.last} ${m.house} ${m.street}${m.coordinator ? ' coordinator' : ''}`.toLowerCase()}" data-phone="${m.phone.replace(/^\+27/, '0')}">
       <summary>${foil(m.badge)}<b>${m.first} ${m.last}</b>${m.coordinator && html`<em>Coordinator</em>`}<span>${m.house} ${m.street}</span></summary>${m.status === 'unverified' && pin(m)}${about(m)}</details>`;
-    const about = m => html`<p>${m.house} ${m.street}<br><a href="tel:${m.phone}">${m.phone}</a></p>
-      <p class="meta">${m.gpsAt ? m.streetListed && m.gpsDistance == null ? `GPS check: inside the area, before the street was corrected` : m.streetListed ? `GPS check: ${Math.round(m.gpsDistance)} m from ${m.street}, ${day(m.gpsAt)} ${time(m.gpsAt)}` : 'GPS check: inside the area' : m.status === 'active' ? 'Approved without the GPS check' : 'GPS check not done'}</p>
+    const about = m => html`<p>${m.house} ${m.street}<br><b>${S.area.name}</b>, ${cityOf(S.area)}<br><a href="tel:${m.phone}">${m.phone}</a></p>
+      <p class="meta">${m.gpsAt ? m.streetListed && m.gpsDistance == null ? `GPS check: inside the area, before the street was corrected` : m.streetListed ? `GPS check: ${Math.round(m.gpsDistance)} m from ${m.street}, ${day(m.gpsAt)} ${time(m.gpsAt)}` : 'GPS check: inside the area' : m.status === 'active' ? 'No GPS check at this address' : 'GPS check not done'}</p>
       ${!m.streetListed && html`<p class="warn">This street is not on the map. Check the address yourself.</p>`}${m.sameAddress.length > 0 && html`<p class="warn">Same address as ${m.sameAddress.join(', ')}.</p>`}
       <div class="row">${m.status === 'pending' ? html`${act(m, 'approve', 'Approve', 'primary')}${act(m, 'reject', 'Reject')}` : m.id === S.me.id ? html`<span class="meta">This is you</span>` : html`
         ${m.status === 'active' && html`${act(m, m.coordinator ? 'demote' : 'promote', m.coordinator ? 'Remove as coordinator' : 'Make coordinator')}${act(m, 'suspend', 'Suspend')}`}
         ${m.status === 'suspended' && html`${act(m, 'reinstate', 'Reinstate')}${act(m, 'delete', 'Delete', 'quiet bad')}`}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && html`${act(m, 'approve', 'Approve without GPS check', 'primary')}${act(m, 'reject', 'Reject')}`}
-        ${act(m, 'password', 'Reset password')}`}${act(m, 'address', 'Correct address')}</div>
+        ${act(m, 'password', 'Reset password')}`}${act(m, 'address', 'Correct address')}${act(m, 'move', 'Move to another ward')}</div>
       ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
-    return html`<h1>Members of ${S.area.name}</h1><h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Tap Contact to ask on WhatsApp for their PIN, name and address. Approve only if everything matches what you see here. A location can be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
+    return html`<h1>Members</h1>${wardButton()}<h2>Waiting for approval</h2>${reminderNote()}${waiting.length ? html`<p class="hint">Tap Contact to ask on WhatsApp for their PIN, name and address. Approve only if everything matches what you see here. A location can be faked.</p>${waiting.map(card)}` : html`<p>Nobody is waiting.</p>`}
       ${ui.telegram && html`<h2>Reports on Telegram</h2>${telegramCard()}`}
       <label class="search">Find a member<input id="find" type="search" autocomplete="off" enterkeyhint="search" placeholder="Name, street or number"></label>
       ${Object.entries(names).map(([k, v]) => { const l = rest.filter(m => m.status === k); return l.length > 0 && html`<details class="person group" id="g-${k}"><summary><h2>${v}</h2><i>${l.length}</i></summary>${k === 'unverified' && html`<p class="hint">You can approve someone who is not at home, for example on holiday. Tap Contact first and compare their PIN, name and address.</p>`}<div class="people">${l.map(row)}</div></details>`; })}
@@ -434,7 +483,7 @@ function reminderNote() {
 /** Where the watch's bot sends reports. Everyone in that group sees them. */
 function telegramCard() {
   const t = ui.telegram, l = ui.link;
-  if (!t.token) return html`<article class="member"><p>Not set up yet. Save the bot's token in Cloudflare as a secret named TELEGRAM_TOKEN, then reload this page. Until then reports are only shown in the app.</p></article>`;
+  if (!t.token) return html`<article class="member"><p>Not set up yet. Make a bot for ${S.area.name} with BotFather in Telegram. Save its token in Cloudflare as a secret with this name, then reload this page:</p><p class="text"><code class="secretname">${t.secret}</code></p><p class="hint">Until then reports from ${S.area.name} are only shown in the app.</p></article>`;
   if (l) return html`<article class="member"><p>Open Telegram with one of these buttons and confirm there. Then come back here.</p>
     <div class="stack"><a class="button primary big" href="${l.group}" target="_blank" rel="noopener">Choose a group</a><a class="button quiet big" href="${l.me}" target="_blank" rel="noopener">Send reports only to me</a>
       <button class="primary big" data-act="tgfinish">I have done that</button><button class="quiet big" data-act="tgcancel">Cancel</button></div>
@@ -462,19 +511,20 @@ function liveCard() {
     return html`<li><button data-act="follow" data-id="${p.user}">${tag(p.section)}<span><b>${who(p)}${p.user === S.me.id ? ' (you)' : ''}</b><small>${section(p.section).name}, ${until(p)}<br>${at?.walked ?? 0} of ${plural(streetsOf(p.section).length, 'street')} walked</small></span>
       <em class="${!at ? 'none' : old ? 'old' : 'live'}">${!at ? 'No location yet' : old ? ago(at.position.at) : 'Live'}</em></button></li>`;
   };
-  return html`<section class="card live"><header>${backArrow()}<h1><small>${S.area.name}</small>Live patrols</h1></header>
+  return html`<section class="card live"><header>${S.live && backArrow()}<h1>Live patrols</h1></header>${wardButton()}
     <p>${out.length ? `${plural(out.length, 'person', 'people')} on patrol in ${plural(new Set(out.map(p => p.section)).size, 'section')}.` : 'Nobody is on patrol right now. People appear here as soon as they check in.'}</p>
-    ${out.length > 0 && html`<ul class="choices">${out.map(row)}</ul><button class="quiet big" data-act="liveall">Show everyone on the map</button>`}</section>`;
+    ${out.length > 0 && html`<ul class="choices">${out.map(row)}</ul><button class="quiet big" data-act="liveall">Show everyone on the map</button>`}${visiting() && html`<button class="quiet big" data-act="home">Back to ${S.home.name}</button>`}</section>`;
 }
 
 function sectionCard(id) {
   const s = section(id), st = S.stats[id] ?? {}, log = ui.log[id];
-  if (st.mine && !log) loadLog(id);
+  const past = st.mine || S.me.coordinator;
+  if (past && !log) loadLog(id);
   return html`<section class="card"><header>${backArrow()}${tag(id)}<h1><small>${S.area.name}</small>${s.name}</h1></header>
     <p>${plural(streetsOf(id).length, 'street')}, ${(s.length / 1000).toFixed(1)} km to walk. ${plural(st.members ?? 0, 'member')}, ${st.onDuty ? `${st.onDuty} on patrol now` : 'nobody on patrol now'}. ${st.bookedHours ?? 0} of the next 24 hours booked.</p>
-    <div class="row">${!S.duty.me && currentBooking()?.section === id ? html`<button class="primary" data-act="checkin">${icon('locate')} Check in</button>` : html`<button class="primary" data-act="bookhere" data-id="${id}">Book a shift</button>`}${!st.mine && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
+    <div class="row">${!S.duty.me && currentBooking()?.section === id ? html`<button class="primary" data-act="checkin">${icon('locate')} Check in</button>` : html`<button class="primary" data-act="bookhere" data-id="${id}">${visiting() ? 'See booked shifts' : 'Book a shift'}</button>`}${!st.mine && !visiting() && html`<button class="quiet" data-act="join" data-id="${id}">Join section</button>`}</div>
     <details><summary>Streets and when they were last walked</summary><ul class="streets">${streetsOf(id).map(x => html`<li><span>${streetName(x)}</span><span>${S.walked[x.id] ? ago(S.walked[x.id]) : 'Not yet'}</span></li>`)}</ul></details>
-    ${st.mine && html`<details><summary>Recent patrols</summary>${log?.length ? html`<ul class="log">${log.map(p => html`<li><b>${who(p)}</b> ${day(p.started)}, ${time(p.started)} to ${time(p.ended)}. ${p.walked} of ${p.total} streets walked.${p.note && html`<q>${p.note}</q>`}</li>`)}</ul>` : html`<p>No patrols yet.</p>`}</details>`}</section>`;
+    ${past && html`<details><summary>Recent patrols</summary>${log?.length ? html`<ul class="log">${log.map(p => html`<li><b>${who(p)}</b> ${day(p.started)}, ${time(p.started)} to ${time(p.ended)}. ${p.walked} of ${p.total} streets walked.${p.note && html`<q>${p.note}</q>`}</li>`)}</ul>` : html`<p>No patrols yet.</p>`}</details>`}</section>`;
 }
 async function loadLog(id) { ui.log[id] = []; ui.log[id] = await api(`/sections/${id}/log`).catch(() => []); draw(); }
 
@@ -608,6 +658,7 @@ function load(v) {
   if (v === 'community') { loadIssues(); loadLeaders(); }
   if (v === 'profile') loadHistory('me');
   draw(); refreshSize();
+  if (v === 'map' && ui.fit) { ui.fit = false; zoomLive(); } // the first look at a ward that was just opened
 }
 /** After a tap on the notification about someone without the GPS check: the members page opens at that group, once the list is new. */
 function showAway() { ui.away = true; ui.members = null; }
@@ -618,7 +669,7 @@ function go(v) {
   load(v); visited(); celebrate();
 }
 const LATEST = 40; // coordinator actions on screen before anything is searched
-const DID = { approve: 'approved', 'approve-away': 'approved, without the GPS check,', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', delete: 'deleted', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', address: 'corrected the address of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
+const DID = { approve: 'approved', 'approve-away': 'approved, without the GPS check,', reject: 'rejected', suspend: 'suspended', reinstate: 'reinstated', delete: 'deleted', promote: 'made a coordinator of', demote: 'removed as coordinator', password: 'reset the password of', 'move-out': 'moved to another ward:', 'move-in': 'moved into this ward:', address: 'corrected the address of', setup: 'became coordinator with the setup code', telegram: 'connected the reports to a Telegram chat', 'telegram-off': 'disconnected Telegram', issue: 'added a known issue', 'issue-edit': 'changed a known issue', 'issue-off': 'removed a known issue' };
 const myPassword = [{ name: 'password', label: 'Your own password, to confirm', type: 'password', autocomplete: 'current-password' }];
 const loadMembers = async () => { ui.telegram = await api('/coordinator/telegram').catch(() => null); ui.audit = await api('/coordinator/log').catch(() => []); ui.members = await api('/coordinator/members').catch(e => { toast(e.message, 'bad'); return ui.members ?? []; }); ui.history = {}; draw(); };
 const loadHistory = async id => { const h = await api(id === 'me' ? '/me/history' : `/coordinator/members/${id}/history`).catch(() => null); ui.history[id] = h ?? { failed: true }; draw(); };
@@ -639,8 +690,11 @@ function pickSection(id) {
 
 const actions = {
   reload: () => location.reload(),
-  report: () => openOverReport(openReport),
-  sos: () => openOverReport(sos),
+  // Reports and SOS always go to the ward where the member lives.
+  report: () => { goHome(); return openOverReport(openReport); },
+  sos: () => { goHome(); return openOverReport(sos); },
+  home: () => goHome(),
+  ward: async () => { const id = await chooseWard(); if (id) { await showWard(id); if (S.view === 'profile') go('map'); } },
   pick: b => pickSection(b.dataset.id),
   back: () => stepBack(),
   live: () => { step(); S.live = true; S.section = null; S.view = 'map'; view.scrollTop = 0; draw(); refreshSize(); drawMap(); zoomLive(); visited(); loadDuty(); },
@@ -731,7 +785,8 @@ const actions = {
   member: async b => {
     const m = ui.members.find(m => m.id === b.dataset.id), what = b.dataset.do, name = `${m.first} ${m.last}`;
     if (what === 'address') return correctAddress(m, name);
-    const sure = { approve: !m.gpsAt && [`Approve ${name} without the GPS check?`, `Nothing shows that they live at ${m.house} ${m.street}. Approve only if you have checked who they are.`], reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members and see addresses and numbers.'],
+    if (what === 'move') return moveMember(m, name);
+    const sure = { approve: !m.gpsAt && [`Approve ${name} without the GPS check?`, `Nothing shows that they live at ${m.house} ${m.street}. Approve only if you have checked who they are.`], reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members, see addresses and numbers, and change the settings, in every ward.'],
       delete: [`Delete ${name}?`, 'This removes their details, shifts, patrols, reports and photos. It cannot be undone. Reports already sent to Telegram stay there. They can register again with the same number, but then need a coordinator to approve them. To keep someone out, leave them suspended. Their name stays in Coordinator actions for a year.'],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
     const fields = ['password', 'promote', 'delete'].includes(what) ? myPassword : [];
@@ -757,6 +812,14 @@ async function correctAddress(m, name) {
   await api(`/coordinator/members/${m.id}/address`, r);
   await loadMembers();
   toast(`Address saved: ${r.house.trim()} ${r.street}.`);
+}
+async function moveMember(m, name) {
+  const r = await moveDialog(m, name);
+  if (!r) return;
+  await api(`/coordinator/members/${m.id}/address`, r);
+  await loadMembers();
+  const to = S.config.areas.find(a => a.id === r.ward);
+  toast(`${name} now belongs to ${to.name}, ${cityOf(to)}.`);
 }
 function clearAndReload() { ['me', 'outbox'].forEach(k => store.set(k, null)); location.reload(); }
 
@@ -808,7 +871,8 @@ function drawTestBar() {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { under = []; S.section = null; go('map'); drawMap(); } // a tap on a reminder
-    if (['approval', 'away'].includes(e.data) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (e.data === 'away') showAway(); under = [PROFILE]; go('coordinator'); } });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { goHome(); under = []; S.section = null; go('map'); drawMap(); } // a tap on a reminder
+    const [kind, ward] = String(e.data).split(' ');
+    if (['approval', 'away'].includes(kind) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (kind === 'away') showAway(); under = [PROFILE]; go('coordinator'); showWard(ward ?? S.home.id).catch(e => toast(e.message, 'bad')); } });
 }
 boot();

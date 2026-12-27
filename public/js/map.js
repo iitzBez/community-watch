@@ -1,10 +1,10 @@
 // The big map: boundary, sections, patrollers and open incidents.
-import { S, $, html, icon, section, streetsOf, now, ago } from './core.js';
+import { S, $, html, icon, section, streetsOf, liveMap, now, ago } from './core.js';
 import { who } from './badges.js';
 import { canGo } from './links.js';
 
 const L = window.L;
-let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], pinned = '[]', me, around, colours = {};
+let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], pinned = '[]', me, around, colours = {}, outline = [];
 // Neighbouring sections never share a colour.
 const palette = ['#6b4bb8', '#0f7f86', '#b0561c', '#2f62b5', '#a03a77', '#4f7a22'];
 
@@ -14,6 +14,7 @@ export const tiles = m => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y
 
 const centres = {};
 function assignColours() {
+  if (S.area.sections.every(s => colours[s.id])) return; // seen before
   for (const s of S.area.sections) {
     const pts = streetsOf(s.id).flatMap(x => x.lines.flat());
     centres[s.id] = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
@@ -29,7 +30,6 @@ export const colour = id => colours[id];
 export function initMap(pick, onLocate) {
   onPick = pick;
   if (map) return;
-  assignColours();
   map = L.map('map', { zoomControl: false, attributionControl: false, renderer: L.canvas({ tolerance: 8 }) });
   L.control.attribution({ position: 'topright', prefix: false }).addTo(map); // the card covers the bottom of the map
   L.control.zoom({ position: 'topright' }).addTo(map);
@@ -43,14 +43,6 @@ export function initMap(pick, onLocate) {
   };
   here.addTo(map);
   tiles(map);
-  const outline = S.area.boundary.map(r => L.polygon(r, { color: '#6b4bb8', weight: 2, dashArray: '2 7', fill: false, interactive: false }).addTo(map));
-  for (const s of S.area.streets) {
-    const line = L.polyline(s.lines, { color: colours[s.section], weight: 4, opacity: .75, interactive: false }).addTo(map);
-    streets.push({ s, line });
-  }
-  for (const s of S.area.sections)
-    badges[s.id] = L.marker(centres[s.id], { icon: L.divIcon({ className: 'badge', iconSize: [26, 26] }), title: s.name, keyboard: true })
-      .addTo(map).on('click', () => onPick(s.id));
   map.on('click', e => {
     let best = null, min = 45;
     for (const { s, line } of streets) for (const l of line.getLatLngs()) for (let i = 1; i < l.length; i++) {
@@ -59,6 +51,22 @@ export function initMap(pick, onLocate) {
     }
     onPick(best);
   });
+  showArea();
+}
+/** Puts S.area on the map, in place of the ward that was there. */
+export function showArea() {
+  if (!map) return;
+  [...outline, ...streets.map(x => x.line), ...Object.values(badges), ...pins, ...Object.values(people), edge].forEach(x => x?.remove());
+  streets = []; badges = {}; pins = []; pinned = '[]'; people = {}; edge = null;
+  assignColours();
+  outline = S.area.boundary.map(r => L.polygon(r, { color: '#6b4bb8', weight: 2, dashArray: '2 7', fill: false, interactive: false }).addTo(map));
+  for (const s of S.area.streets) {
+    const line = L.polyline(s.lines, { color: colours[s.section], weight: 4, opacity: .75, interactive: false }).addTo(map);
+    streets.push({ s, line });
+  }
+  for (const s of S.area.sections)
+    badges[s.id] = L.marker(centres[s.id], { icon: L.divIcon({ className: 'badge', iconSize: [26, 26] }), title: s.name, keyboard: true })
+      .addTo(map).on('click', () => onPick(s.id));
   map.fitBounds(L.featureGroup(outline).getBounds(), { padding: [10, 10] });
   drawMap();
 }
@@ -71,7 +79,7 @@ function style(x, color, weight, opacity) {
 /** Redraws everything that depends on state. */
 export function drawMap() {
   if (!map) return;
-  const live = S.live && new Set(S.duty.people.map(p => p.section)), chosen = live ? null : S.section ?? S.duty.me?.section;
+  const live = liveMap() && new Set(S.duty.people.map(p => p.section)), chosen = live ? null : S.section ?? S.duty.me?.section;
   for (const x of streets) {
     const s = x.s, on = s.section === chosen, mine = S.stats[s.section]?.mine;
     const walked = on && S.duty.me?.section === s.section && (S.duty.coverage?.[s.id] ?? 0) >= 60;

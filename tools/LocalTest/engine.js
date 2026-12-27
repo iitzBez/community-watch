@@ -70,7 +70,7 @@ globalThis.fetch = async (url, options) => {
   const method = String(url).split('/').pop(), fields = options.body instanceof FormData ? Object.fromEntries(options.body) : JSON.parse(options.body);
   if (telegram.fail === 'offline') throw new TypeError('offline');
   const fail = telegram.fail && method.startsWith('send') ? telegram.fail : null;
-  telegram.log.push({ method, fields, failed: !!fail });
+  telegram.log.push({ bot: String(url).split('/bot')[1].split(':')[0], method, fields, failed: !!fail });
   if (fail?.once) telegram.fail = null;
   if (fail) return Real.json({ ok: false, ...fail });
   if (method === 'getUpdates' && fields.offset) telegram.updates = telegram.updates.filter(u => u.update_id >= fields.offset);

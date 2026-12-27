@@ -10,6 +10,8 @@ class Area {
     this.sections = new Map(file.sections.map(s => [s.id, s]));
     this.kx = 111320 * Math.cos(file.boundary[0][0][0] * Math.PI / 180);
     this.sampled = new Map();
+    /** The Cloudflare secret with the token of this ward's Telegram bot. "secret" in the ward file can shorten it, for example PTA for Pretoria. */
+    this.secret = `TELEGRAM_TOKEN_${file.secret ?? [file.province, file.city, file.name.replace(/\s+/g, '')].join('_').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`;
   }
 
   /** Points about 30 m apart along each street of a section, used to work out which streets a patrol has walked. */

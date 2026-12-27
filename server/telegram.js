@@ -1,4 +1,5 @@
-// Sends incident reports to a Telegram group through the watch's own bot. The bot's token is the Cloudflare secret TELEGRAM_TOKEN.
+// Sends incident reports to the Telegram group of the ward, through that ward's own bot. The bot's token is a Cloudflare secret with
+// province, city and ward in its name, such as TELEGRAM_TOKEN_GAUTENG_PTA_WARD42 (see "secret" in areas.js).
 // Everything waits in the table "outgoing" until Telegram confirms it, so a restart or an outage loses nothing.
 import { areas } from './areas.js';
 import { TYPES } from './report-page.js';
@@ -13,15 +14,17 @@ const CODE_LIFE = 900;
 const read = (w, name) => JSON.parse(w.one('SELECT value FROM settings WHERE name=?', name)?.value ?? 'null');
 const write = (w, name, value) => w.all('INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value', name, JSON.stringify(value));
 const forget = (w, name) => w.all('DELETE FROM settings WHERE name=?', name);
-const botToken = w => (w.env.TELEGRAM_TOKEN ?? '').trim();
+const FIRST = 'w42'; // this ward's token was saved as TELEGRAM_TOKEN before there were more wards, and that name still works for it
+const botToken = (w, area) => (w.env[areas.get(area).secret] || area === FIRST && w.env.TELEGRAM_TOKEN || '').trim();
 /** The group that gets the reports of an area: { chat, title, origin, problem }, or null. */
-export const group = (w, area) => botToken(w) ? read(w, `telegram ${area}`) : null;
+export const group = (w, area) => botToken(w, area) ? read(w, `telegram ${area}`) : null;
 
 // ---------------------------------------------------------------- talking to Telegram
 /** Errors never contain the address, because the token is part of it. */
-async function call(w, method, fields = {}, photo) {
+async function call(w, area, method, fields = {}, photo) {
   const fail = (message, more) => Object.assign(new Error(message), more);
-  if (!/^\d+:[\w-]{30,}$/.test(botToken(w))) throw fail('TELEGRAM_TOKEN in Cloudflare is missing or incomplete.');
+  const bot = botToken(w, area), { secret } = areas.get(area);
+  if (!/^\d+:[\w-]{30,}$/.test(bot)) throw fail(`${secret} in Cloudflare is missing or incomplete.`);
   let body, headers;
   if (photo) {
     body = new FormData();
@@ -29,10 +32,10 @@ async function call(w, method, fields = {}, photo) {
     body.append('photo', new Blob([photo.data], { type: photo.type }), 'photo.jpg');
   } else { body = JSON.stringify(fields); headers = { 'Content-Type': 'application/json' }; }
   let data;
-  try { data = await (await fetch(`https://api.telegram.org/bot${botToken(w)}/${method}`, { method: 'POST', headers, body, signal: AbortSignal.timeout(20000) })).json(); }
+  try { data = await (await fetch(`https://api.telegram.org/bot${bot}/${method}`, { method: 'POST', headers, body, signal: AbortSignal.timeout(20000) })).json(); }
   catch { throw fail('Telegram could not be reached.'); }
   if (data.ok) return data.result;
-  throw fail(data.error_code === 401 || data.error_code === 404 ? 'Telegram does not accept the token in TELEGRAM_TOKEN.' : `Telegram answered: ${data.description}`,
+  throw fail(data.error_code === 401 || data.error_code === 404 ? `Telegram does not accept the token in ${secret}.` : `Telegram answered: ${data.description}`,
     { code: data.error_code, after: data.parameters?.retry_after, moved: data.parameters?.migrate_to_chat_id });
 }
 const asFail = e => { throw new Fail(e.message, 409); };
@@ -40,19 +43,19 @@ const asFail = e => { throw new Fail(e.message, 409); };
 // ---------------------------------------------------------------- connecting a group, by a coordinator
 /** Makes a link with a one-time code. Only a chat where that code is sent can become the group. */
 export async function startLink(w, area) {
-  const bot = await call(w, 'getMe').catch(asFail), code = randomWord(24);
+  const bot = await call(w, area, 'getMe').catch(asFail), code = randomWord(24);
   write(w, `telegram-code ${area}`, { code, until: now() + CODE_LIFE });
   return { bot: bot.username, group: `https://t.me/${bot.username}?startgroup=${code}`, me: `https://t.me/${bot.username}?start=${code}`, command: `/start@${bot.username} ${code}` };
 }
 export async function finishLink(w, area, origin) {
-  const updates = await call(w, 'getUpdates', { limit: 100, allowed_updates: ['message'] }).catch(asFail);
+  const updates = await call(w, area, 'getUpdates', { limit: 100, allowed_updates: ['message'] }).catch(asFail);
   const wanted = read(w, `telegram-code ${area}`); // read after waiting: it may have been used meanwhile
   if (!wanted || wanted.until < now()) throw new Fail('That link has expired. Start again.', 409);
   const found = updates.find(u => /^\/start(?:@\w+)?\s+(\S+)$/.exec(u.message?.text ?? '')?.[1] === wanted.code);
-  if (found || updates.length === 100) await call(w, 'getUpdates', { offset: updates.at(-1).update_id + 1, limit: 1, allowed_updates: ['message'] }).catch(() => {}); // clears what was read
+  if (found || updates.length === 100) await call(w, area, 'getUpdates', { offset: updates.at(-1).update_id + 1, limit: 1, allowed_updates: ['message'] }).catch(() => {}); // clears what was read
   if (!found) throw new Fail('The bot has not heard from your group yet. Finish the step in Telegram, wait a few seconds and try again.', 409);
   const chat = found.message.chat, title = chat.title ?? chat.first_name ?? 'Telegram';
-  await call(w, 'sendMessage', { chat_id: chat.id, text: `Connected. Incident reports and SOS alerts from ${areas.get(area).file.name} community watch now arrive here.` }).catch(asFail);
+  await call(w, area, 'sendMessage', { chat_id: chat.id, text: `Connected. Incident reports and SOS alerts from ${areas.get(area).file.name} community watch now arrive here.` }).catch(asFail);
   write(w, `telegram ${area}`, { chat: chat.id, title, origin });
   forget(w, `telegram-code ${area}`);
 }
@@ -60,7 +63,7 @@ export function unlink(w, area) {
   forget(w, `telegram ${area}`); forget(w, `telegram-code ${area}`);
   w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE area=?)', area);
 }
-export const linkState = (w, area) => { const g = group(w, area); return { token: !!botToken(w), title: g?.title ?? null, problem: g?.problem ?? null }; };
+export const linkState = (w, area) => { const g = group(w, area); return { token: !!botToken(w, area), secret: areas.get(area).secret, title: g?.title ?? null, problem: g?.problem ?? null }; };
 
 // ---------------------------------------------------------------- the queue
 const seconds = v => Number.isFinite(v) ? Math.min(Math.max(Math.round(v), 0), 30 * DAY) : 0;
@@ -93,7 +96,7 @@ export async function sendDue(w) {
       if (current && !e.after && m.kind === 'report') write(w, name, { ...current, problem: e.message });
       if (now() - m.created > DAY || m.kind !== 'report' && e.code === 400 && m.tries >= 2) { done(); continue; }
       w.all('UPDATE outgoing SET tries=tries+1, next=? WHERE id=?', now() + Math.min(300, 5 * 2 ** Math.min(m.tries, 6)), m.id);
-      if (e.after) w.all('UPDATE outgoing SET next=MAX(next,?)', now() + e.after); // too many messages at once: everything waits
+      if (e.after) w.all('UPDATE outgoing SET next=MAX(next,?) WHERE token IN (SELECT token FROM incidents WHERE area=?)', now() + e.after, i.area); // too many messages at once: everything of this ward waits
     }
   }
 }
@@ -103,12 +106,12 @@ function sendOne(w, m, i, g) {
   const reply = i.sent_message && i.sent_chat === String(g.chat) ? { reply_parameters: { message_id: i.sent_message, allow_sending_without_reply: true } } : {};
   if (m.kind === 'photo') {
     const photo = w.one('SELECT p.type, d.data FROM photos p JOIN photo_data d ON d.id=p.id WHERE p.id=?', m.ref);
-    return photo ? call(w, 'sendPhoto', { chat_id: g.chat, disable_notification: true, ...reply }, photo) : null;
+    return photo ? call(w, i.area, 'sendPhoto', { chat_id: g.chat, disable_notification: true, ...reply }, photo) : null;
   }
-  if (m.kind === 'closed') return call(w, 'sendMessage', { chat_id: g.chat, text: closedText(w, m, i), parse_mode: 'HTML', ...reply });
+  if (m.kind === 'closed') return call(w, i.area, 'sendMessage', { chat_id: g.chat, text: closedText(w, m, i), parse_mode: 'HTML', ...reply });
   const text = reportText(w, m, i);
   const links = [i.lat != null && { text: '📍 Get directions', url: `https://www.google.com/maps/dir/?api=1&destination=${i.lat.toFixed(6)},${i.lon.toFixed(6)}` }, { text: '📄 Open report', url: `${g.origin}/i/${i.token}` }].filter(Boolean);
-  return call(w, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, reply_markup: { inline_keyboard: links.map(l => [l]) } });
+  return call(w, i.area, 'sendMessage', { chat_id: g.chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...reply, reply_markup: { inline_keyboard: links.map(l => [l]) } });
 }
 function reportText(w, m, i) {
   const u = w.people.get(i.user_id), who = `${u.first} ${u.last}`, sos = i.type === 'emergency', area = areas.get(i.area), duty = w.onDuty(i.user_id), min = s => Math.round(s / 60);

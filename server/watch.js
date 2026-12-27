@@ -65,6 +65,7 @@ export class Watch extends DurableObject {
       this.all('UPDATE patrols SET ends=ends+? WHERE ended IS NULL AND ends>?', GRACE, now());
     }
     if (!this.all('PRAGMA table_info(audit)').some(c => c.name === 'who')) this.sql.exec('ALTER TABLE audit ADD COLUMN who TEXT'); // the name of a member that a coordinator deleted
+    if (!this.all('PRAGMA table_info(audit)').some(c => c.name === 'area')) this.sql.exec('ALTER TABLE audit ADD COLUMN area TEXT'); // the ward it was about; empty in older rows
     addStreets(this);
     addWalks(this);
 
@@ -127,9 +128,9 @@ export class Watch extends DurableObject {
   }
 
   /** Remembers who did what to whom, by id only, for a year. When a coordinator deletes a member, "who" keeps the name, because the id no longer leads to one. */
-  audit(by, target, what, who = null) {
+  audit(by, target, what, area, who = null) {
     this.all('DELETE FROM audit WHERE at<?', now() - 365 * DAY);
-    this.all('INSERT INTO audit(at,by,target,what,who) VALUES(?,?,?,?,?)', now(), by, target, what, who);
+    this.all('INSERT INTO audit(at,by,target,what,area,who) VALUES(?,?,?,?,?,?)', now(), by, target, what, area, who);
   }
   /** The name and ward of a member who is about to be deleted, for the list of coordinator actions. Encrypted when there is a key. */
   async keepName(id) {
@@ -175,10 +176,15 @@ export class Watch extends DurableObject {
     const data = JSON.stringify(message);
     for (const user of new Set(users)) for (const s of this.sockets(user)) try { s.send(data); } catch { /* closing */ }
   }
+  /** To everyone in a ward, and to coordinators of other wards who are looking at it. */
   sendArea(area, ...message) {
     const data = JSON.stringify(message);
-    for (const s of this.sockets()) if (s.deserializeAttachment().area === area) try { s.send(data); } catch { /* closing */ }
+    for (const s of this.sockets()) { const at = s.deserializeAttachment(); if (at.area === area || at.view === area) try { s.send(data); } catch { /* closing */ } }
   }
+  /** Coordinators who have this ward on the screen although they live in another one. */
+  viewers(area) { return this.sockets().map(s => s.deserializeAttachment()).filter(d => d.view === area).map(d => d.user); }
+  /** Keeps the open connections of a member right after a change of ward or role: { area } or { view }. */
+  setPlace(user, change) { for (const s of this.sockets(user)) s.serializeAttachment({ ...s.deserializeAttachment(), ...change }); }
   sectionMembers(section) { return this.all("SELECT u.id FROM members m JOIN users u ON u.id=m.user_id WHERE m.section_id=? AND u.status='active'", section).map(u => u.id); }
 
   webSocketMessage(socket, data) {
@@ -193,6 +199,7 @@ export class Watch extends DurableObject {
     switch (method) {
       case 'Move': result = validFix({ lat: a, lon: b, accuracy: c }) ? this.move(user, a, b, c) : null; break;
       case 'Key': if (OPEN_KEY.test(a)) this.addKey(socket, device, a); break;
+      case 'View': socket.serializeAttachment({ ...device, view: areas.has(a) && this.user(user)?.coordinator ? a : null }); break;
       case 'Talk': result = this.talk(user, channel, device); break;
       case 'TalkKeys': if (Array.isArray(b)) this.talkKeys(user, channel, device, b); break;
       case 'Audio': if (typeof b === 'string') this.audio(user, channel, device, b); break;
@@ -248,9 +255,10 @@ export class Watch extends DurableObject {
     this.sendArea(d.area, 'duty');
   }
 
-  coordinators(area) { return this.all("SELECT id FROM users WHERE area=? AND coordinator=1 AND status='active'", area).map(u => u.id); }
+  /** Of one ward, or of all wards. */
+  coordinators(area = null) { return this.all("SELECT id FROM users WHERE (area=? OR ? IS NULL) AND coordinator=1 AND status='active'", area, area).map(u => u.id); }
 
-  /** Shows a patroller's position to members of the same section and to the ward's coordinators, and notes the streets passed. Ignored when off duty. */
+  /** Shows a patroller's position to members of the same section and to the ward's coordinators and others who are looking at it, and notes the streets passed. Ignored when off duty. */
   move(user, lat, lon, accuracy) {
     const d = this.onDuty(user);
     if (!d) return null;
@@ -261,7 +269,7 @@ export class Watch extends DurableObject {
       area.samples(section).forEach((s, i) => { if ((s.x - x) ** 2 + (s.y - y) ** 2 < 35 * 35) d.visited.add(i); });
       if (d.visited.size !== before) this.all('UPDATE patrols SET visited=? WHERE id=?', JSON.stringify([...d.visited]), d.patrol.id);
     }
-    this.send([...this.sectionMembers(section), ...this.coordinators(d.area)], 'position', user, d.name, section, d.position, this.walked(d));
+    this.send([...this.sectionMembers(section), ...this.coordinators(d.area), ...this.viewers(d.area)], 'position', user, d.name, section, d.position, this.walked(d));
     this.keepAwake();
     return this.coverage(d);
   }
