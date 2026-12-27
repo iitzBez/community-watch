@@ -61,6 +61,7 @@ function removeMember(w, u) {
     w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE user_id=?)', u.id);
     for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
     for (const table of ['members', 'bookings', 'patrols', 'incidents', 'push']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
+    w.all('DELETE FROM decisions WHERE member=?', u.id);
     w.all('DELETE FROM users WHERE id=?', u.id);
   });
   w.people.delete(u.id);
@@ -210,12 +211,13 @@ const routes = [
   }, 'auth'],
 
   // Reminders on this phone. The app repeats this at every start, because browsers sometimes give a phone a new address.
-  ['POST', '/api/me/push', ACTIVE, async ({ w, u, b, url }) => {
+  // Someone who waits for approval can turn it on too, to hear what was decided.
+  ['POST', '/api/me/push', ANY, async ({ w, u, b, url }) => {
     if (b.off) { w.all('DELETE FROM push WHERE user_id=? AND endpoint=?', u.id, text(b.endpoint)); return {}; }
     const { known } = await push.subscribe(w, u, b, url.origin);
     if (known && !b.test) return {};
-    const { sent } = await push.notify(w, u.id, u.coordinator ? { title: 'Notifications are on', body: 'This phone tells you when a new member waits for approval, and reminds you of your shifts.', tag: 'shift' }
-      : { title: 'Shift reminders are on', body: 'This phone reminds you 30 minutes before a shift, and when it starts.', tag: 'shift' }, 300, new URL(b.endpoint).href);
+    const { sent } = await push.notify(w, u.id, u.status !== 'active' ? { title: 'Notifications are on', body: 'This phone tells you as soon as a coordinator has approved you.', tag: 'shift' } : u.coordinator ? { title: 'Notifications are on', body: 'This phone tells you when a new member waits for approval, and reminds you of your shifts.', tag: 'shift' }
+      : { title: 'Shift reminders are on', body: 'This phone reminds you 30 minutes before a shift, and when it starts.', tag: 'shift' }, 300, { only: new URL(b.endpoint).href, anyone: true });
     if (!sent) throw new Fail('The reminder service did not answer. Try again in a minute.', 502);
     return {};
   }, 'user'],
@@ -476,6 +478,7 @@ const routes = [
       w.all('DELETE FROM tries WHERE name=? OR name GLOB ?', `login ${m.lookup}`, `login ${m.lookup} *`);
     } else w.all(`UPDATE users SET ${change} WHERE id=?`, m.id);
     w.audit(u.id, m.id, p.action);
+    if (['approve', 'reject'].includes(p.action)) push.tellDecision(w, m.id);
     if (p.action === 'suspend') {
       w.all('DELETE FROM bookings WHERE user_id=? AND start>?', m.id, now());
       w.endPatrol(m.id);

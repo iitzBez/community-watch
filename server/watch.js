@@ -350,8 +350,8 @@ export class Watch extends DurableObject {
   /** Sends the shift reminders that are due, one run at a time. */
   remind() { return this.reminding ??= push.remind(this).catch(e => { console.error(e.stack ?? e); this.remindAgain = now() + 60; }).finally(() => { this.reminding = null; this.schedule(); }); }
 
-  /** Tells coordinators about members who wait for approval, one run at a time. */
-  tell() { return this.telling ??= push.tellCoordinators(this).catch(e => { console.error(e.stack ?? e); this.tellAgain = now() + 60; }).finally(() => { this.telling = null; this.schedule(); }); }
+  /** Tells coordinators about members who wait for approval, and those members what was decided, one run at a time. */
+  tell() { return this.telling ??= Promise.all([push.tellMembers(this), push.tellCoordinators(this)]).catch(e => { console.error(e.stack ?? e); this.tellAgain = now() + 60; }).finally(() => { this.telling = null; this.schedule(); }); }
 
   // ---------------------------------------------------------------- clean-up
   /** A running timer stops Cloudflare from putting the server to sleep, which would drop positions, calls and radio turns. */

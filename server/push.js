@@ -6,7 +6,8 @@ import { areas } from './areas.js';
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS push(endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, stamp TEXT NOT NULL, mac TEXT NOT NULL, key TEXT NOT NULL, auth TEXT NOT NULL, origin TEXT NOT NULL, created INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS ix_push_user ON push(user_id);
-  CREATE TABLE IF NOT EXISTS approvals(coordinator TEXT NOT NULL, member TEXT NOT NULL, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(coordinator, member));`;
+  CREATE TABLE IF NOT EXISTS approvals(coordinator TEXT NOT NULL, member TEXT NOT NULL, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(coordinator, member));
+  CREATE TABLE IF NOT EXISTS decisions(member TEXT PRIMARY KEY, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);`;
 // The server calls these addresses, so only the browsers' own push services are accepted.
 const SERVICES = /^(fcm\.googleapis\.com|([\w-]+\.)*push\.apple\.com|([\w-]+\.)*push\.services\.mozilla\.com|([\w-]+\.)*notify\.windows\.com)$/;
 const BEFORE = 30 * 60, LATE = 15 * 60; // a reminder half an hour before a shift, and one at the start that is still useful this much later
@@ -57,12 +58,12 @@ export async function subscribe(w, u, b, origin) {
   w.schedule();
   return { known: !!known };
 }
-/** The phones that may still get messages. Signing out other devices or a new password changes the stamp, which cuts off the rest. */
-const phones = (w, user) => w.all("SELECT p.* FROM push p JOIN users u ON u.id=p.user_id AND u.stamp=p.stamp WHERE p.user_id=? AND u.status='active' AND u.temp IS NULL", user);
+/** The phones that may still get messages: of active members, or with anyone also of those who are not members yet. Signing out other devices or a new password changes the stamp, which cuts off the rest. */
+const phones = (w, user, anyone) => w.all(`SELECT p.* FROM push p JOIN users u ON u.id=p.user_id AND u.stamp=p.stamp WHERE p.user_id=? ${anyone ? '' : "AND u.status='active' AND u.temp IS NULL"}`, user);
 
 /** Sends to every phone of a member. True when at least one push service took it, or when trying again is of no use. */
-export async function notify(w, user, message, seconds, only) {
-  const results = await Promise.all(phones(w, user).filter(p => !only || p.endpoint === only).map(async p => {
+export async function notify(w, user, message, seconds, { only, anyone } = {}) {
+  const results = await Promise.all(phones(w, user, anyone).filter(p => !only || p.endpoint === only).map(async p => {
     try {
       const r = await fetch(p.endpoint, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), body: await encrypt(JSON.stringify(message), p.key, p.auth),
         headers: { Authorization: await permit(w.push, p.endpoint, p.origin), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(seconds), Urgency: 'high' } }); // high wakes a sleeping phone
@@ -88,7 +89,7 @@ export function askApproval(w, u) {
   w.send(to, 'waiting', short(u)); // for apps that are open
   w.schedule();
 }
-export const nextApproval = w => Math.max(w.tellAgain ?? 0, w.one(`SELECT MIN(a.next) t ${TELL}`).t ?? Infinity);
+export const nextApproval = w => Math.max(w.tellAgain ?? 0, Math.min(w.one(`SELECT MIN(a.next) t ${TELL}`).t ?? Infinity, w.one('SELECT MIN(next) t FROM decisions').t ?? Infinity));
 
 export async function tellCoordinators(w) {
   if ((w.tellAgain ?? 0) > now()) return;
@@ -103,6 +104,26 @@ export async function tellCoordinators(w) {
     const { retry } = await notify(w, id, { ...waiting.length === 1 ? { title: 'New member waiting for approval', body: `${newest} wants to join the watch. Tap to check and approve.` }
       : { title: `${waiting.length} members are waiting for approval`, body: `The newest is ${newest}. Tap to check and approve.` }, tag: 'approval' }, 7 * DAY);
     for (const a of mine) if (retry) set(a, 'UPDATE approvals SET next=?, tries=tries+1', now() + Math.min(3600, 60 * 2 ** Math.min(a.tries, 6))); else set(a, 'DELETE FROM approvals');
+  }));
+}
+
+/** Call when a coordinator has approved or rejected someone. A row stays until a push service took the message. */
+export function tellDecision(w, id) {
+  w.all('INSERT OR REPLACE INTO decisions(member,next) VALUES(?,?)', id, now());
+  w.schedule();
+}
+export async function tellMembers(w) {
+  if ((w.tellAgain ?? 0) > now()) return;
+  await Promise.all(w.all('SELECT * FROM decisions WHERE next<=? ORDER BY next LIMIT ?', now(), BATCH).map(async d => {
+    const u = w.user(d.member), later = now() + 600, row = (change, ...values) => w.all(`${change} WHERE member=? AND next=?`, ...values, d.member, later);
+    // What counts is how things stand now, for example when a rejection was corrected right away.
+    const message = u && { active: { title: 'You are approved', body: `Welcome to the watch of ${areas.get(u.area).file.name}. Tap to open Watch It and choose a section.` },
+      unverified: { title: 'One more step to join the watch', body: 'A coordinator accepted you. Open Watch It at home and do the location check.' },
+      rejected: { title: 'You were not approved', body: 'Speak to your watch coordinator if you think this is a mistake.' } }[u.status];
+    if (!message) return w.all('DELETE FROM decisions WHERE member=?', d.member);
+    w.all('UPDATE decisions SET next=? WHERE member=?', later, d.member); // tried again if the server stops halfway
+    const { retry } = await notify(w, u.id, { ...message, tag: 'decision' }, 7 * DAY, { anyone: true });
+    if (retry && d.tries < 30) row('UPDATE decisions SET next=?, tries=tries+1', now() + Math.min(3600, 60 * 2 ** Math.min(d.tries, 6))); else row('DELETE FROM decisions');
   }));
 }
 

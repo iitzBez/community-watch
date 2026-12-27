@@ -35,7 +35,7 @@ export async function checkReminders(send = false) {
 /** Must run straight from a tap, or the phone does not show its question. */
 export async function turnOn() {
   const answer = await Notification.requestPermission();
-  if (answer !== 'granted') { await checkReminders(); throw new Error(answer === 'denied' ? 'This phone blocks notifications from Watch It. Allow them in its settings, then try again.' : 'Reminders stay off, because notifications were not allowed.'); }
+  if (answer !== 'granted') { await checkReminders(); throw new Error(answer === 'denied' ? 'This phone blocks notifications from Watch It. Allow them in its settings, then try again.' : 'Notifications stay off, because they were not allowed.'); }
   // The first time, the phone may need half a minute to reach its notification service.
   const slow = new Promise((_, no) => setTimeout(() => no(new ApiError('Your phone cannot reach its notification service right now. Check your connection and try again.', 0)), 60000));
   try { await Promise.race([register(true), slow]); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
@@ -48,17 +48,17 @@ export async function pause() {
   if (sub) await api('/me/push', { endpoint: sub.endpoint, off: true }).catch(() => {});
 }
 
-/** Asks a member once on each phone, the first time they come into the app there. An iPhone can only do this once the app is installed. */
+/** Asks once on each phone while someone waits for approval, and once more the first time they come into the app there. An iPhone can only do this once the app is installed. */
 export async function offerReminders(changed) {
-  const box = $('#notify'), id = S.me.id;
-  if (S.reminders !== 'off' || store.get('remindersAsked') === id) return;
+  const box = $('#notify'), id = S.me.id, waiting = S.me.status === 'pending', asked = waiting ? 'waitingAsked' : 'remindersAsked';
+  if (S.reminders !== 'off' || store.get(asked) === id) return;
   await quietMoment();
-  if (S.reminders !== 'off' || S.me?.id !== id) return; // turned on or signed out meanwhile
-  box.innerHTML = html`<header><img src="/icons/icon-192.png" alt="" width="56" height="56"><h2>Turn on notifications</h2></header><p>${S.me.coordinator ? 'Hear about new members who wait for approval, and get a reminder before your shifts.' : 'Get a reminder 30 minutes before your shift, and when it starts.'} It also works when the app is closed.</p>
+  if (S.reminders !== 'off' || S.me?.id !== id || (S.me.status === 'pending') !== waiting || store.get(asked) === id) return; // turned on, signed out or approved meanwhile
+  box.innerHTML = html`<header><img src="/icons/icon-192.png" alt="" width="56" height="56"><h2>Turn on notifications</h2></header><p>${waiting ? 'Hear right away when a coordinator has approved you. Once you are a member, you also get a reminder before your shifts.' : S.me.coordinator ? 'Hear about new members who wait for approval, and get a reminder before your shifts.' : 'Get a reminder 30 minutes before your shift, and when it starts.'} It also works when the app is closed.</p>
     <p class="hint">Your phone asks for permission next. Tap <b>Allow</b>.</p><p class="warn" role="alert" hidden></p><button class="primary big">Turn on</button><button class="quiet big">Not now</button>`;
   const [yes, no] = box.querySelectorAll('button'), problem = $('.warn', box);
   no.onclick = () => box.close();
-  box.onclose = () => store.set('remindersAsked', id);
+  box.onclose = () => { store.set(asked, id); if (S.me?.status === 'active') store.set('remindersAsked', id); }; // approved while this was open: not twice in a row
   yes.onclick = async () => {
     yes.disabled = true; yes.textContent = 'One moment'; problem.hidden = true;
     try { await turnOn(); box.close(); toast('Notifications are on. A test notification is on its way.'); }

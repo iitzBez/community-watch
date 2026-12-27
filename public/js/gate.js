@@ -1,6 +1,8 @@
 // Everything before membership is active: sign in, sign up, GPS check, waiting for approval.
-import { PASSWORD_HINT, S, $, html, icon, api, ask, busy, store, cityOf } from './core.js';
+import { PASSWORD_HINT, S, $, html, icon, api, ask, busy, store, toast, cityOf } from './core.js';
 import { getFix } from './geo.js';
+import { showInstall } from './install.js';
+import { checkReminders, offerReminders, pause, turnOn } from './reminders.js';
 import { streetField, setStreets, noStreets, chosenStreet } from './streets.js';
 
 const root = $('#gate');
@@ -12,7 +14,23 @@ export function gate(onChange) {
   const m = S.me;
   root.innerHTML = html`<div class="page gate">${!m ? mode === 'signin' ? signIn() : signUp() : m.mustChange ? choose() : m.status === 'unverified' ? verify() : waiting()}</div>`;
   if (!m && mode === 'signup') loadStreets();
-  if (m && !m.mustChange && m.status !== 'unverified') poll = setInterval(async () => { const me = await api('/me').catch(() => null); if (me && me.status !== S.me.status) { clearInterval(poll); done(me); } }, 15000);
+  if (m && !m.mustChange && m.status !== 'unverified') poll = setInterval(look, 15000);
+  if (m && !m.mustChange && m.status === 'pending') checkReminders(true).then(() => { note(); return offerReminders(note); });
+}
+/** Looks whether a coordinator has decided. */
+async function look() {
+  if (root.hidden || !S.me || S.me.mustChange) return;
+  const before = S.me, me = await api('/me').catch(() => null);
+  if (me && S.me === before && me.status !== before.status) { clearInterval(poll); done(me); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); }); // for example after a tap on the notification
+/** Under "Waiting for approval": whether this phone tells them, and how to turn that on. */
+function note() {
+  const [text, act, label] = { on: ['This phone tells you as soon as a coordinator has approved you.'], off: ['Get a notification as soon as a coordinator has approved you.', 'notify', 'Turn on notifications'],
+    install: ['An iPhone can only notify you once Watch It is on your home screen. Open it from there and sign in.', 'install', 'Show me how'],
+    blocked: ['This phone blocks notifications from Watch It. Allow them in its settings to hear when you are approved.'] }[S.reminders] ?? [];
+  const place = $('#gate-note');
+  if (place) place.innerHTML = text ? html`<div class="remind"><p>${text}</p>${act && html`<button class="primary small" data-gate="${act}">${label}</button>`}</div>` : '';
 }
 /** The Back button on the sign-in screens. */
 export const gateBack = m => {
@@ -47,7 +65,7 @@ const signUp = () => html`${brand()}<h1>Register</h1><p>For people who live in t
   <label>Cellphone number<input name="phone" type="tel" autocomplete="username" inputmode="tel" placeholder="082 123 4567" required></label>
   ${secret('Password', 'password', 'new-password', true)}
   <details><summary>Code of conduct and privacy</summary><ul><li>Watch and report. Never confront, chase or detain anyone, and leave action to the police and the security company.</li><li>You patrol by your own choice and at your own risk. Watch It takes no responsibility for injury, loss, damage or any other problem that comes from patrolling.</li><li>Describe what people do, not who they are. Do not use the app to target anyone for their race, nationality or appearance.</li><li>Coordinators can list known issues, such as a wanted vehicle, for their own ward. Do not share these outside the watch. Being listed does not mean that someone is guilty.</li>
-    <li>Coordinators see your name, address and number, and your patrols: dates, times, streets walked, and booked times that you missed. Other members see your first name and the first letter of your surname, the badge you earned, and on the leaderboard your ward and number of patrols. Members of other wards see the leaderboard too.</li><li>Your live location is shared only while you are checked in, with members of that section and with the coordinators of your ward. It is not stored.</li><li>Radio and calls are end-to-end encrypted and never recorded.</li><li>Your account details, shifts and reports are kept by our hosting company, Cloudflare, on servers outside South Africa.${S.config.encrypted ? ' Your name, number, address and password are encrypted.' : ''}</li><li>Shift reminders, if you turn them on, reach your phone through Google, Apple or Mozilla. They are encrypted, so those companies cannot read them.</li>
+    <li>Coordinators see your name, address and number, and your patrols: dates, times, streets walked, and booked times that you missed. Other members see your first name and the first letter of your surname, the badge you earned, and on the leaderboard your ward and number of patrols. Members of other wards see the leaderboard too.</li><li>Your live location is shared only while you are checked in, with members of that section and with the coordinators of your ward. It is not stored.</li><li>Radio and calls are end-to-end encrypted and never recorded.</li><li>Your account details, shifts and reports are kept by our hosting company, Cloudflare, on servers outside South Africa.${S.config.encrypted ? ' Your name, number, address and password are encrypted.' : ''}</li><li>Notifications, if you turn them on, reach your phone through Google, Apple or Mozilla. They are encrypted, so those companies cannot read them.</li>
     <li>Your reports, with photos, location and your name, are shared with watch members and with the people in the watch's Telegram group. An SOS also shows them your number. Telegram keeps its own copy, also if you delete your account here.</li><li>You can delete your account and data at any time under Profile.</li></ul></details>
   <label class="check"><input type="checkbox" name="consent" required> I accept the code of conduct and how my data is used</label>
   <button class="primary big">Create account</button></form><button class="quiet big" data-gate="signin">I already have an account</button>`;
@@ -64,7 +82,7 @@ const waiting = () => {
   const s = S.me.status;
   return html`${brand()}<h1>${s === 'pending' ? 'Waiting for approval' : s === 'rejected' ? 'Not approved' : 'Membership suspended'}</h1>
     <p>${s === 'pending' ? 'Your location check passed. A coordinator now checks your name and address. This page opens the app by itself once you are approved.'
-      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${footer(s === 'pending')}`;
+      : 'Speak to your watch coordinator if you think this is a mistake.'}</p>${s === 'pending' && html`<div id="gate-note"></div>`}${footer(s === 'pending')}`;
 };
 const footer = (code = true) => html`<div class="stack">${code && S.config.areas.find(a => a.id === S.me.area)?.setup && html`<button class="quiet big" data-gate="code">I have a coordinator setup code</button>`}<button class="quiet big" data-gate="logout">Sign out</button></div>`;
 
@@ -88,7 +106,9 @@ root.addEventListener('click', e => {
   if (act === 'eye') reveal(b, b.getAttribute('aria-pressed') !== 'true');
   if (act === 'signup') { mode = act; history.pushState({ gate: act }, ''); redraw(); }
   if (act === 'signin') { gateBack(); if (history.state?.gate) { leaving = true; history.back(); } }
-  if (act === 'logout') busy(b, async () => { await api('/logout', {}); store.set('me', null); S.me = null; redraw(); });
+  if (act === 'logout') busy(b, async () => { await pause(); await api('/logout', {}); store.set('me', null); S.me = null; redraw(); });
+  if (act === 'install') showInstall();
+  if (act === 'notify') busy(b, async () => { b.textContent = 'One moment'; try { await turnOn(); toast('Notifications are on. A test notification is on its way.'); } finally { note(); } });
   if (act === 'verify') busy(b, async () => {
     const p = $('#gate-status');
     p.textContent = 'Finding your location. This can take up to 15 seconds.';
