@@ -102,19 +102,25 @@ Limits reset at 02:00 South African time. Going over one causes errors until the
 
 ## Adding another ward
 
-Find the boundary on openstreetmap.org and note its relation number, then:
+Ward borders are redrawn before every municipal election. Take them from the Municipal Demarcation Board, not from OpenStreetMap, whose wards are from before 2016. Find the coordinates of a street in the ward (longitude first), save the official ward around it, and check in the file that `WardNo` and `MUNICNAME` are what you expect:
 
 ```powershell
-dotnet run -c Release --project tools\AreaBuilder -- 3598529 w42 "Ward 42" Pretoria Gauteng areas\w42.json
+curl.exe -G "https://services7.arcgis.com/oeoyTUJC8HEeYsRB/arcgis/rest/services/MDB_Wards_2026/FeatureServer/0/query" -d "geometry=28.1183,-26.2889&geometryType=esriGeometryPoint&inSR=4326&outSR=4326&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson" -o ward94.geojson
+```
+
+Then build the ward:
+
+```powershell
+dotnet run -c Release --project tools\AreaBuilder -- ward94.geojson e94 "Ward 94" Alberton Gauteng areas\e94.json
 ```
 
 The words after the numbers are the ward, its city and its province. Spell the city and province the same way every time, because wards are grouped by them. Use a new id, name and file for each ward, and add the file to the list in `server/areas.js`. The tool downloads the streets and splits them into sections of 4 to 8. Then halve them, so older people and children can manage the walk (about 2 km each):
 
 ```powershell
-dotnet run -c Release --project tools\AreaBuilder -- --halve areas\w42.json
+dotnet run -c Release --project tools\AreaBuilder -- --halve areas\e94.json
 ```
 
-Halving keeps the old section ids, so it is also safe for an area in use, but run it only once. Section names come from the nearest suburb and can be edited in the file. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
+Halving keeps the old section ids, so it is also safe for an area in use, but run it only once. Section names come from the nearest suburb on the map, which is often wrong near the edge of the ward. Correct `suburb` in the file before halving, because halving names the sections again. Do not rebuild an area that is already in use: its section ids would change and existing bookings would point to the wrong streets.
 
 Then set the ward up in the app, as any coordinator:
 
@@ -130,4 +136,4 @@ Connect the Telegram group, decide who belongs in it, and have the privacy notic
 
 ## Credits
 
-Map data © OpenStreetMap contributors (ODbL). Leaflet (BSD-2), Overpass typeface (OFL).
+Map data © OpenStreetMap contributors (ODbL). Ward borders: Municipal Demarcation Board, wards 2026 (Ward 42 still has an older border from OpenStreetMap). Leaflet (BSD-2), Overpass typeface (OFL).

@@ -1,23 +1,33 @@
 // Builds an area file (boundary, streets, patrol sections of 4-8 streets) from OpenStreetMap.
 //
-//   dotnet run --project tools/AreaBuilder -- <osmRelationId> <areaId> "<Area name>" "<City>" <output.json> [overpass-dump.json]
+//   dotnet run --project tools/AreaBuilder -- <boundary.geojson> <areaId> "<Area name>" "<City>" "<Province>" <output.json> [overpass-dump.json]
 //
-// The relation id is the number in the address bar when you open the boundary on openstreetmap.org.
+// The boundary is one ward from the Municipal Demarcation Board, saved as GeoJSON (see README.md). The number of a relation on
+// openstreetmap.org works too, but the wards there are from before 2016.
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
 if (args is ["--halve", var halveFile, ..]) return Halve.Run(halveFile, args.Length > 2 ? double.Parse(args[2]) : 1500);
-if (args.Length < 6) { Console.Error.WriteLine("Usage: <osmRelationId> <areaId> <name> <city> <province> <output.json> [dump.json]"); return 1; }
+if (args.Length < 6) { Console.Error.WriteLine("Usage: <boundary.geojson> <areaId> <name> <city> <province> <output.json> [dump.json]"); return 1; }
 const int MinStreets = 4, MaxStreets = 8;
 const double LongStreet = 1150, PartLength = 800, TargetLength = 4200;
 var (relId, areaId, areaName, city, province, output) = (args[0], args[1], args[2], args[3], args[4], args[5]);
-if (!long.TryParse(relId, out _)) { Console.Error.WriteLine("The relation id must be a number."); return 1; }
+var official = File.Exists(relId) ? OfficialRings(relId) : null;
+if (official == null && !long.TryParse(relId, out _)) { Console.Error.WriteLine("The boundary must be a GeoJSON file or the number of a relation."); return 1; }
 
 string raw;
 if (args.Length > 6) raw = File.ReadAllText(args[6]);
 else
 {
-    var query = $"""
+    string N(double v) => v.ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture);
+    string Box(double more) => $"{N(official!.Min(r => r.Min(p => p.Lat)) - more)},{N(official!.Min(r => r.Min(p => p.Lon)) - more)},{N(official!.Max(r => r.Max(p => p.Lat)) + more)},{N(official!.Max(r => r.Max(p => p.Lon)) + more)}";
+    var query = official != null ? $"""
+        [out:json][timeout:120];
+        way({Box(0)})["highway"~"^(residential|tertiary|secondary|unclassified|living_street|road)$"]["name"];
+        out geom;
+        node({Box(.03)})["place"="suburb"];
+        out;
+        """ : $"""
         [out:json][timeout:120];
         rel({relId});out geom;
         map_to_area->.w;
@@ -41,10 +51,11 @@ List<P> Geometry(JsonElement e) => e.GetProperty("geometry").EnumerateArray().Wh
     .Select(g => new P(g.GetProperty("lat").GetDouble(), g.GetProperty("lon").GetDouble())).ToList();
 
 // ---- boundary
+var rings = official ?? [];
+if (official == null) {
 var rel = elements.First(e => e.GetProperty("type").GetString() == "relation" && e.GetProperty("id").GetInt64().ToString() == relId);
 var pieces = rel.GetProperty("members").EnumerateArray()
     .Where(m => m.GetProperty("type").GetString() == "way" && m.GetProperty("role").GetString() != "inner").Select(Geometry).ToList();
-var rings = new List<List<P>>();
 while (pieces.Count > 0)
 {
     var ring = pieces[0]; pieces.RemoveAt(0);
@@ -57,6 +68,7 @@ while (pieces.Count > 0)
         ring.AddRange(next.Skip(1));
     }
     rings.Add(ring);
+}
 }
 Geo.Lat0 = rings[0].Average(p => p.Lat);
 bool InArea(P p) => rings.Any(r => Geo.Inside(p, r)) || rings.Any(r => Geo.DistToLine(p, r) < 30);
@@ -194,7 +206,7 @@ var sections = ordered.Select((m, idx) =>
 double[] Pt(P p) => [Math.Round(p.Lat, 6), Math.Round(p.Lon, 6)];
 var result = new
 {
-    id = areaId, name = areaName, city, province, source = $"OpenStreetMap relation {relId} (ODbL)",
+    id = areaId, name = areaName, city, province, source = official != null ? "Streets: OpenStreetMap (ODbL). Boundary: Municipal Demarcation Board, wards 2026" : $"OpenStreetMap relation {relId} (ODbL)",
     boundary = rings.Select(r => Geo.Simplify(r, 4).Select(Pt)),
     sections = sections.Select(s => new { s.id, s.number, s.name, s.suburb, s.length }),
     streets = sections.SelectMany(s => s.members.OrderBy(i => streets[i].Name).Select(i => new
@@ -209,6 +221,14 @@ foreach (var s in sections)
 Console.WriteLine($"{n} street parts, {sections.Count} sections -> {output}");
 if (sections.Any(s => s.members.Select(i => streets[i].Name).Distinct().Count() is < MinStreets or > MaxStreets)) Console.WriteLine("WARNING: some sections fall outside 4-8 streets.");
 return 0;
+
+static List<List<P>> OfficialRings(string file)
+{
+    using var doc = JsonDocument.Parse(File.ReadAllText(file));
+    var g = doc.RootElement.GetProperty("features")[0].GetProperty("geometry"); var c = g.GetProperty("coordinates");
+    var polygons = g.GetProperty("type").GetString() == "MultiPolygon" ? c.EnumerateArray().ToList() : [c];
+    return polygons.Select(p => p[0].EnumerateArray().Select(q => new P(q[1].GetDouble(), q[0].GetDouble())).ToList()).ToList();
+}
 
 record struct P(double Lat, double Lon);
 

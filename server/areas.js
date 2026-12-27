@@ -1,6 +1,7 @@
 // The wards ("areas" in the code): boundary, streets and patrol sections. To add one, build its JSON file and list it at the bottom.
 // Each ward has its own sections, members, coordinators, radio, reports and Telegram group.
 import w42 from '../areas/w42.json';
+import e94 from '../areas/e94.json';
 
 const KY = 110574, sq = x => x * x;
 
@@ -78,4 +79,4 @@ export function findWard(current, street, lat, lon, within) {
   return near.find(a => a.hasStreet(street) && a.distanceToStreet(street, lat, lon) <= within) ?? (current.hasStreet(street) ? current : near[0]);
 }
 
-export const areas = new Map([w42].map(file => [file.id, new Area(file)]));
+export const areas = new Map([w42, e94].map(file => [file.id, new Area(file)]));

@@ -64,5 +64,5 @@ export function weatherLine(from, to, advice) {
 }
 /** For someone who is out already: only a storm is worth the space. */
 export const stormLine = to => to > now() && weatherFor(now(), to)?.storm && weatherLine(now(), to, true);
-/** The licence of the weather data asks for this. It is at the bottom of the profile. */
-export const credit = () => html`<p class="credit"><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>`;
+/** The licences of the weather data and the ward borders ask for this. It is at the bottom of the profile. */
+export const credit = () => html`<p class="credit"><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>. Ward borders by the <a href="https://www.demarcation.org.za/" target="_blank" rel="noopener noreferrer">Municipal Demarcation Board</a>.</p>`;
