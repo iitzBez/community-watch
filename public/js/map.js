@@ -3,7 +3,7 @@ import { S, $, html, icon, section, streetsOf, now, ago } from './core.js';
 import { who } from './badges.js';
 
 const L = window.L;
-let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], me, around, colours = {};
+let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], pinned = '[]', me, around, colours = {};
 // Neighbouring sections never share a colour.
 const palette = ['#6b4bb8', '#0f7f86', '#b0561c', '#2f62b5', '#a03a77', '#4f7a22'];
 
@@ -62,19 +62,24 @@ export function initMap(pick, onLocate) {
   drawMap();
 }
 
+/** Changes a line only when it looks different. Each change makes the phone paint the map again, and that can disturb the sound of a call. */
+function style(x, color, weight, opacity) {
+  const key = `${color} ${weight} ${opacity}`;
+  if (x.key !== key) { x.key = key; x.line.setStyle({ color, weight, opacity }); }
+}
 /** Redraws everything that depends on state. */
 export function drawMap() {
   if (!map) return;
   const live = S.live && new Set(S.duty.people.map(p => p.section)), chosen = live ? null : S.section ?? S.duty.me?.section;
-  for (const { s, line } of streets) {
-    const on = s.section === chosen, mine = S.stats[s.section]?.mine;
+  for (const x of streets) {
+    const s = x.s, on = s.section === chosen, mine = S.stats[s.section]?.mine;
     const walked = on && S.duty.me?.section === s.section && (S.duty.coverage?.[s.id] ?? 0) >= 60;
-    if (live) { const busy = live.has(s.section); line.setStyle({ color: colours[s.section], weight: busy ? 6 : 3, opacity: busy ? .9 : .2 }); continue; }
-    line.setStyle({ color: colours[s.section], weight: on ? 7 : mine ? 5 : 4, opacity: walked ? .3 : on ? 1 : S.choosing ? .2 : chosen ? .35 : .75 });
+    if (live) { const busy = live.has(s.section); style(x, colours[s.section], busy ? 6 : 3, busy ? .9 : .2); continue; }
+    style(x, colours[s.section], on ? 7 : mine ? 5 : 4, walked ? .3 : on ? 1 : S.choosing ? .2 : chosen ? .35 : .75);
   }
   for (const s of S.area.sections) {
     const el = badges[s.id].getElement(), st = S.stats[s.id];
-    el.innerHTML = `<b style="background:${colours[s.id]}">${s.number}</b>`;
+    if (!el.firstChild) el.innerHTML = `<b style="background:${colours[s.id]}">${s.number}</b>`;
     el.classList.toggle('duty', !!st?.onDuty);
     el.classList.toggle('dim', live ? !live.has(s.id) : !!chosen && s.id !== chosen);
   }
@@ -85,6 +90,17 @@ export function drawMap() {
     edge = L.polyline(own.flatMap(x => x.s.lines), { color: '#fff', weight: 13, opacity: .95, interactive: false }).addTo(map);
     own.forEach(x => x.line.bringToFront());
   }
+  drawPeople();
+  const open = S.incidents.filter(i => !i.closed && i.lat != null), key = JSON.stringify(open.map(i => [i.token, i.lat, i.lon, i.typeName, i.text]));
+  if (key === pinned) return;
+  pinned = key;
+  pins.forEach(p => p.remove());
+  pins = open.map(i => L.marker([i.lat, i.lon], { icon: L.divIcon({ className: 'pin', iconSize: [26, 26], html: '!' }), zIndexOffset: 800 })
+    .addTo(map).bindPopup(() => html`<b>${i.typeName}</b><br>${ago(i.created)}${i.text && html`<br>${i.text.slice(0, 140)}`}`.toString()));
+}
+/** Only the people on patrol. Used on its own when somebody moves, which happens every few seconds. */
+export function drawPeople() {
+  if (!map) return;
   const seen = new Set();
   for (const p of S.duty.positions) {
     if (p.user === S.me.id) continue;
@@ -92,13 +108,12 @@ export function drawMap() {
     const at = [p.position.lat, p.position.lon];
     people[p.user] ??= L.marker(at, { icon: L.divIcon({ className: 'walker', iconSize: [18, 18] }), zIndexOffset: 500 }).addTo(map).bindTooltip('', { permanent: true, direction: 'top', offset: [0, -8] });
     const old = now() - p.position.at > 120;
-    people[p.user].setLatLng(at).setTooltipContent(html`${who({ name: p.name, badge: S.duty.people.find(x => x.user === p.user)?.badge })}${old ? `, ${ago(p.position.at)}` : ''}`.toString());
+    const label = html`${who({ name: p.name, badge: S.duty.people.find(x => x.user === p.user)?.badge })}${old ? `, ${ago(p.position.at)}` : ''}`.toString();
+    people[p.user].setLatLng(at);
+    if (people[p.user].label !== label) people[p.user].setTooltipContent(people[p.user].label = label);
     people[p.user].getElement().classList.toggle('old', old);
   }
   for (const id in people) if (!seen.has(id)) { people[id].remove(); delete people[id]; }
-  pins.forEach(p => p.remove());
-  pins = S.incidents.filter(i => !i.closed && i.lat != null).map(i => L.marker([i.lat, i.lon], { icon: L.divIcon({ className: 'pin', iconSize: [26, 26], html: '!' }), zIndexOffset: 800 })
-    .addTo(map).bindPopup(html`<b>${i.typeName}</b><br>${ago(i.created)}${i.text && html`<br>${i.text.slice(0, 140)}`}`.toString()));
 }
 
 export function showMe(fix) {

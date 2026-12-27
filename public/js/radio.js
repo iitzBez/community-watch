@@ -8,7 +8,7 @@ let changed = () => {};
 
 // ---------------------------------------------------------------- sound out
 export function unlock() {
-  ctx ??= new AudioContext({ latencyHint: 'balanced' }); // the shortest delay makes slower phones crackle
+  ctx ??= new AudioContext({ latencyHint: .06 }); // seconds of reserve in the sound chip: with less, a slower phone staggers while it is also drawing the map
   speaker ??= openSpeaker().catch(() => { speaker = null; });
   if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 }
@@ -130,9 +130,10 @@ async function secure(c, theirs, iAmCaller) {
   } catch { if (radio.call === c) { toast('The call could not be encrypted, so it was ended.', 'bad'); send('HangUp'); } }
 }
 /** Tap the time during a call to see how the sound arrives. For finding out which phone or connection is at fault. */
+let started = null; // both clocks at the start of the call: the sound chip's falls behind when it does not get its sound in time
 function showCheck({ gaps, hold, heard, arriving }) {
   const el = $('#call-check');
-  if (el) el.textContent = `Breaks: ${gaps}. Held back: ${Math.round(hold * 1000)} ms. Arriving: ${arriving ? `${Math.round(arriving * 100)}%` : 'measuring'}. Pieces: ${heard}. Sound chip: ${ctx.sampleRate / 1000} kHz, ${Math.round((ctx.baseLatency ?? 0) * 1000)} ms.`;
+  if (el) el.textContent = `Breaks: ${gaps}. Held back: ${Math.round(hold * 1000)} ms. Arriving: ${arriving ? `${Math.round(arriving * 100)}%` : 'measuring'}. Pieces: ${heard}. Sound chip: ${ctx.sampleRate / 1000} kHz, ${Math.round((ctx.baseLatency ?? 0) * 1000)} ms, ${started ? Math.max(0, Math.round(performance.now() - started.real - (ctx.currentTime - started.chip) * 1000)) : 0} ms behind.`;
 }
 let clock, checking = false;
 function drawCall() {
@@ -177,6 +178,7 @@ export function initRadio(connection, onChange) {
       stopTalking();
       const before = radio.call;
       radio.call = { state, user, name, since: now(), promise: state === 'incoming' ? extra : before?.promise }; // the promise only comes to the phone that is called
+      if (state === 'connected') started = { real: performance.now(), chip: ctx?.currentTime ?? 0 };
       ring(state !== 'connected');
       if (state === 'connected' && extra) secure(radio.call, extra, true);
     }

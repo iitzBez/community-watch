@@ -1,6 +1,6 @@
 import { PASSWORD_HINT, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
-import { initMap, drawMap, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
+import { initMap, drawMap, drawPeople, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
@@ -70,6 +70,7 @@ function leave() {
 async function connect() {
   hub = new Hub();
   initRadio(hub, () => {
+    document.body.classList.toggle('sound', !!(radio.call || radio.wanted || radio.speaker)); // the moving pictures rest meanwhile
     if (radio.call && ui.calling) $('#dialog').close(''); // the list must not cover a call that comes in
     if (!$('#ptt')) return drawNav();
     drawNav(); patchRadio();
@@ -85,8 +86,8 @@ async function connect() {
   hub.on('position', (user, name, sectionId, position, walked) => {
     const p = S.duty.positions.find(p => p.user === user);
     if (p) Object.assign(p, { position, walked, section: sectionId }); else S.duty.positions.push({ user, name, walked, section: sectionId, position });
-    if (S.live) draw();
-    drawMap();
+    if (!S.live) return drawPeople();
+    draw(); drawMap();
   });
   hub.on('incident', async (token, isNew, by) => {
     await loadIncidents();

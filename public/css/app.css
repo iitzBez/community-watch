@@ -130,6 +130,7 @@ body:not([data-view=map]) #view > :is(h1, .offline) { margin-right: 66px; min-he
 @keyframes blink { 0%, 44%, 48%, 52%, 92%, 100% { transform: none; } 46%, 50%, 96% { transform: scaleY(.07); } }
 @keyframes look { 0%, 58%, 82%, 100% { transform: none; } 61%, 67% { transform: translateX(-5px); } 71%, 78% { transform: translateX(5px); } }
 @media (prefers-reduced-motion: reduce) { .lid, .iris { animation: none; } }
+body.sound :is(.lid, .iris, .foil.big) { animation: none; } /* a call or the radio is on: nothing that keeps the screen busy */
 #logo { position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 58px; z-index: 2; display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px 0 5px; border-radius: 20px; background: var(--panel); box-shadow: var(--shadow); font-weight: 800; }
 #logo .eye { width: 30px; height: 30px; } #logo b { padding-top: 2px; }
 body:not([data-view=map]) #logo { display: none; }
