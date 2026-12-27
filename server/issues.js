@@ -72,8 +72,10 @@ export function addPhoto(w, u, issue, id, { data, type }) {
 export const nextCleanUp = w => (w.one('SELECT MIN(created) t FROM issue_photos WHERE place IS NULL').t ?? Infinity) + DAY;
 export const cleanUp = w => w.all('DELETE FROM issue_photos WHERE place IS NULL AND created<=?', now() - DAY);
 /** Only for members of the ward. Kept briefly on the phone, so that a removed photo is soon gone there too. */
-export function photo(w, u, id) {
+export function photo(w, u, id, request) {
   const p = w.one('SELECT type, data FROM issue_photos WHERE id=? AND area=? AND place IS NOT NULL', id, u.area);
   if (!p) throw notFound();
-  return new Response(p.data, { headers: { 'Content-Type': p.type, 'Cache-Control': 'private, max-age=600' } });
+  // After that the phone only asks whether the photo still exists, and does not download it again.
+  const headers = { 'Content-Type': p.type, 'Cache-Control': 'private, max-age=600', ETag: `"${id}"` };
+  return request.headers.get('If-None-Match')?.includes(id) ? new Response(null, { status: 304, headers }) : new Response(p.data, { headers });
 }

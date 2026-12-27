@@ -304,7 +304,11 @@ progress::-webkit-progress-bar { background: var(--fill); } progress::-webkit-pr
 @media (prefers-reduced-motion: reduce) { .foil.big { animation: none; } }
 
 /* ---- known issues */
-#issues { margin-top: 12px; } #issues > p { margin: 10px 0; } #issues > .big { margin-top: 6px; } .issue h3 { flex: 1; font-size: 1.05rem; font-weight: 750; overflow-wrap: anywhere; }
+#issues { margin-top: 12px; } #issues > p { margin: 10px 0; } #issues > .big { margin-top: 6px; } .issue { border-top: 1px solid var(--line); } .issue[open] { padding-bottom: 14px; }
+.issue > summary { display: flex; align-items: center; gap: 12px; padding: 7px 0; color: inherit; list-style: none; } .issue > summary::-webkit-details-marker { display: none; }
+.issue > summary b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .issue[open] > summary b { white-space: normal; overflow-wrap: anywhere; }
+.issue > summary::after { content: ''; flex: none; width: 7px; height: 7px; margin: 0 4px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-2px, -2px); } .issue[open] > summary::after { transform: rotate(-135deg) translate(-2px, -2px); }
+.thumb { flex: none; width: 48px; height: 48px; display: grid; place-items: center; border-radius: 9px; overflow: hidden; background: var(--line); } .thumb img { width: 100%; height: 100%; object-fit: cover; } .thumb svg { width: 24px; height: 24px; }
 .issue .photos { margin: 8px 0; } .issue .photos a { flex: 1; min-width: 0; } .issue .photos img { display: block; width: 100%; height: 110px; object-fit: cover; } .issue .photos a:only-child img { height: auto; max-height: 260px; }
 .issue dl { margin: 0; } .issue dl div { display: grid; grid-template-columns: 7.6rem 1fr; gap: 8px; padding: 5px 0 3px; border-top: 1px solid var(--line); } .issue dl div:first-child, .issue .armed + dl div:first-child { border-top: 0; }
 .issue dt { color: var(--soft); font-size: .92rem; } .issue dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; } .issue .info { display: block; } .issue .info dt { display: none; }

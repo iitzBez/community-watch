@@ -7,13 +7,13 @@ const LABELS = { info: 'Information', reg: 'Registration', make: 'Vehicle', colo
 const ETHNICITY = ['Black', 'Coloured', 'Indian or Asian', 'White', 'Other'], MAX = 3;
 const src = id => `/api/issues/photos/${id}`;
 
-/** One item. Only what was filled in is shown. */
-export const issueCard = i => html`<article class="incident issue"><header><h3>${i.title ?? KINDS[i.kind]}</h3><time>${ago(i.updated)}</time></header>
+/** One line with a small photo and the title, which opens into the full report. Only what was filled in is shown. */
+export const issueCard = i => html`<details class="issue" id="i-${i.id}"><summary><span class="thumb">${i.photos.length ? html`<img src="${src(i.photos[0])}" alt="" loading="lazy">` : icon({ person: 'user', vehicle: 'car', other: 'report' }[i.kind])}</span><b>${i.title ?? i.make ?? KINDS[i.kind]}</b></summary>
   ${i.armed && html`<p class="armed"><b>May be armed. Keep away.</b></p>`}
   ${i.photos.length > 0 && html`<div class="photos">${i.photos.map((p, n) => html`<a href="${src(p)}" target="_blank"><img src="${src(p)}" alt="Photo ${n + 1}" loading="lazy"></a>`)}</div>`}
   <dl>${Object.entries(LABELS).filter(([k]) => i[k]).map(([k, label]) => html`<div class="${k}"><dt>${label}</dt><dd>${i[k]}</dd></div>`)}</dl>
-  <p class="meta">Added${i.by && ` by ${i.by}`} ${ago(i.created)}</p>
-  ${S.me.coordinator && html`<div class="row"><button class="quiet small" data-act="editissue" data-id="${i.id}">Change</button><button class="quiet small bad" data-act="dropissue" data-id="${i.id}">Remove</button></div>`}</article>`;
+  <p class="meta">Added${i.by && ` by ${i.by}`} ${ago(i.created)}${i.updated > i.created && `, changed ${ago(i.updated)}`}</p>
+  ${S.me.coordinator && html`<div class="row"><button class="quiet small" data-act="editissue" data-id="${i.id}">Change</button><button class="quiet small bad" data-act="dropissue" data-id="${i.id}">Remove</button></div>`}</details>`;
 
 const el = $('#issue');
 let draft = null, start = '', done;

@@ -379,7 +379,7 @@ const routes = [
 
   // ---------------------------------------------------------------- known issues, for the member's own ward only
   ['GET', '/api/issues', ACTIVE, ({ w, u }) => issues.list(w, u)],
-  ['GET', '/api/issues/photos/:photo', ACTIVE, ({ w, u, p }) => issues.photo(w, u, p.photo)],
+  ['GET', '/api/issues/photos/:photo', ACTIVE, ({ w, u, p, request }) => issues.photo(w, u, p.photo, request)],
   ['POST', '/api/issues/:id', COORDINATOR, ({ w, u, p, b }) => issues.save(w, u, p.id, b), 'user'],
   ['POST', '/api/issues/:id/remove', COORDINATOR, ({ w, u, p }) => issues.remove(w, u, p.id), 'user'],
   ['POST', '/api/issues/:id/photos/:photo', COORDINATOR, async ({ w, u, p, request }) => issues.addPhoto(w, u, p.id, p.photo, await sentPhoto(w, request)), 'user'],
