@@ -2,16 +2,18 @@
 // Each message is encrypted for one phone (RFC 8291), so Google, Apple or Mozilla pass it on without reading it.
 import { Fail, SLOT, EARLY, DAY, now, hhmm, short, text } from './util.js';
 import { areas } from './areas.js';
+import { TYPES } from './report-page.js';
 
 export const SCHEMA = `
   CREATE TABLE IF NOT EXISTS push(endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, stamp TEXT NOT NULL, mac TEXT NOT NULL, key TEXT NOT NULL, auth TEXT NOT NULL, origin TEXT NOT NULL, created INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS ix_push_user ON push(user_id);
   CREATE TABLE IF NOT EXISTS approvals(coordinator TEXT NOT NULL, member TEXT NOT NULL, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(coordinator, member));
-  CREATE TABLE IF NOT EXISTS decisions(member TEXT PRIMARY KEY, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);`;
+  CREATE TABLE IF NOT EXISTS decisions(member TEXT PRIMARY KEY, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0);
+  CREATE TABLE IF NOT EXISTS alerts(token TEXT NOT NULL, user_id TEXT NOT NULL, next INTEGER, told INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(token, user_id));`;
 // The server calls these addresses, so only the browsers' own push services are accepted.
 const SERVICES = /^(fcm\.googleapis\.com|([\w-]+\.)*push\.apple\.com|([\w-]+\.)*push\.services\.mozilla\.com|([\w-]+\.)*notify\.windows\.com)$/;
 const BEFORE = 30 * 60, LATE = 15 * 60; // a reminder half an hour before a shift, and one at the start that is still useful this much later
-const MAX_PHONES = 5, BATCH = 5, ASKED = 3; // the free plan allows 50 outgoing requests at a time, and Telegram needs some
+const MAX_PHONES = 5, BATCH = 5, ASKED = 3, ALERTED = 30; // the free plan allows 50 outgoing requests at a time, and Telegram needs some
 
 const utf8 = s => new TextEncoder().encode(s);
 const b64 = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
@@ -127,6 +129,48 @@ export async function tellMembers(w) {
     w.all('UPDATE decisions SET next=? WHERE member=?', later, d.member); // tried again if the server stops halfway
     const { retry } = await notify(w, u.id, { ...message, tag: 'decision' }, 7 * DAY, { anyone: true });
     if (retry && d.tries < 30) row('UPDATE decisions SET next=?, tries=tries+1', now() + Math.min(3600, 60 * 2 ** Math.min(d.tries, 6))); else row('DELETE FROM decisions');
+  }));
+}
+
+// ---------------------------------------------------------------- SOS and incidents
+// alerts: who has to be told about which incident. next: when, or null once a push service took the message. The row then stays,
+// because whoever heard about an SOS also has to hear that it is over.
+const LIFE = { sos: 3600, report: 12 * 3600 }; // an alert that could not be delivered for this long is of no use any more
+
+/** Call for every new incident. An SOS goes to all members of the ward, anything else only to its coordinators, and never to the reporter. */
+export function alertWard(w, u, token, type) {
+  w.all('DELETE FROM alerts WHERE token NOT IN (SELECT token FROM incidents WHERE created>?)', now() - DAY);
+  w.all(`INSERT OR IGNORE INTO alerts(token,user_id,next) SELECT ?, u.id, ? FROM users u WHERE u.area=? AND u.id<>? AND u.status='active' AND u.temp IS NULL AND (u.coordinator=1 OR ?)
+    AND EXISTS(SELECT 1 FROM push p WHERE p.user_id=u.id AND p.stamp=u.stamp)`, token, now(), u.area, u.id, type === 'emergency' ? 1 : 0);
+  w.schedule();
+}
+/** Call when an incident is closed. by: who closed it, and so knows already. */
+export function endAlert(w, token, type, by) {
+  w.all('DELETE FROM alerts WHERE token=? AND (told=0 OR user_id=? OR ?)', token, by, type === 'emergency' ? 0 : 1);
+  w.all('UPDATE alerts SET next=?, tries=0 WHERE token=?', now(), token);
+  w.schedule();
+}
+export const nextAlert = w => w.one('SELECT MIN(next) t FROM alerts').t ?? Infinity;
+
+/** Sends the alerts that are due, those about an SOS first. What does not fit in one go follows a second later. */
+export async function sendAlerts(w) {
+  w.all('DELETE FROM alerts WHERE token NOT IN (SELECT token FROM incidents) OR user_id NOT IN (SELECT id FROM users)');
+  const due = w.all(`SELECT a.*, i.type, i.street, i.section_id, i.area, i.user_id reporter, i.created, i.closed, i.lat, u.area home, u.coordinator, (SELECT COUNT(*) FROM push p WHERE p.user_id=u.id AND p.stamp=u.stamp) phones
+    FROM alerts a JOIN incidents i ON i.token=a.token JOIN users u ON u.id=a.user_id WHERE a.next<=? ORDER BY i.type='emergency' DESC, u.coordinator DESC, a.next LIMIT ?`, now(), ALERTED);
+  let phones = 0;
+  await Promise.all(due.filter(a => (phones += a.phones) <= ALERTED).map(async a => {
+    const sos = a.type === 'emergency', drop = () => w.all('DELETE FROM alerts WHERE token=? AND user_id=?', a.token, a.user_id), left = (a.closed ?? a.created) + (sos ? LIFE.sos : LIFE.report) - now();
+    if (left <= 0 || a.home !== a.area || !sos && (!a.coordinator || a.closed)) return drop(); // too late, or no longer theirs
+    const claimed = now() + 60; // tried again if the server stops halfway
+    w.all('UPDATE alerts SET next=?, told=1 WHERE token=? AND user_id=?', claimed, a.token, a.user_id);
+    const { file, sections } = areas.get(a.area), by = short(w.user(a.reporter)), place = [a.street, sections.get(a.section_id)?.name].filter(Boolean).join(', ') || file.name;
+    const { retry } = await notify(w, a.user_id, { ...sos && a.closed ? { title: 'The SOS is over', body: `${by}, ${place}. Closed at ${hhmm(a.closed)}.` }
+      : sos ? { title: 'SOS: help needed now', body: `${by}, ${place}. ${a.lat === null ? 'Tap to open Watch It.' : 'Tap to see where.'}`, urgent: true }
+        : { title: TYPES[a.type], body: `${place}. Reported by ${by} at ${hhmm(a.created)}. Tap to see the report.` }, tag: `incident-${a.token}`, incident: a.token }, left);
+    // Only when nothing changed meanwhile: an SOS can be closed while its alert is on the way.
+    const set = (change, ...values) => w.all(`${change} WHERE token=? AND user_id=? AND next=?`, ...values, a.token, a.user_id, claimed);
+    if (retry) set('UPDATE alerts SET next=?, told=?, tries=tries+1', now() + Math.min(600, 15 * 2 ** Math.min(a.tries, 6)), a.closed ? 1 : 0);
+    else if (sos && !a.closed) set('UPDATE alerts SET next=NULL'); else set('DELETE FROM alerts');
   }));
 }
 

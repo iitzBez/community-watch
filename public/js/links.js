@@ -37,6 +37,15 @@ function issueText(i) {
 }
 export const shareIssue = i => out(`https://wa.me/?text=${encodeURIComponent(issueText(i))}`, html`${icon('share')} Share on WhatsApp`, 'quiet small');
 
+/** A report for the ward's own WhatsApp group. Names, descriptions and photos stay in the app. */
+function incidentText(i) {
+  const sos = i.type === 'emergency';
+  return [`*${sos ? 'SOS: help needed now' : i.typeName}*`, [[i.street, section(i.section)?.name].filter(Boolean).join(', '), `${new Date(i.created * 1000).toLocaleDateString('en-ZA', { day: 'numeric', month: 'long' })}, ${time(i.created)}`].filter(Boolean).join('\n'),
+    i.lat != null && `Location: https://www.google.com/maps/search/?api=1&query=${i.lat.toFixed(6)},${i.lon.toFixed(6)}`,
+    `From the ${S.area.name} community watch. ${sos ? 'Call 10111 or 112.' : 'Life in danger? Call 10111 or 112.'} Keep your distance.`].filter(Boolean).join('\n\n');
+}
+export const shareIncident = (i, kind = 'quiet small') => out(`https://wa.me/?text=${encodeURIComponent(incidentText(i))}`, html`${icon('share')} Share on WhatsApp`, kind);
+
 // ---------------------------------------------------------------- weather
 let asked = 0;
 /** Resolves to true when there is something new to show. */

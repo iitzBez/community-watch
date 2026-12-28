@@ -75,7 +75,7 @@ export async function offerReminders(changed) {
   if (S.reminders !== 'off' || has(asked, id)) return;
   await quietMoment();
   if (S.reminders !== 'off' || S.me?.id !== id || (S.me.status === 'pending') !== waiting || has(asked, id)) return; // turned on, signed out or approved meanwhile
-  box.innerHTML = html`<header><img src="/icons/icon-192.png" alt="" width="56" height="56"><h2>Turn on notifications</h2></header><p>${waiting ? 'Hear right away when a coordinator has approved you. Once you are a member, you also get a reminder before your shifts.' : S.me.coordinator ? 'Hear about new members who wait for approval, and get a reminder before your shifts.' : 'Get a reminder 30 minutes before your shift, and when it starts.'} It also works when the app is closed.</p>
+  box.innerHTML = html`<header><img src="/icons/icon-192.png" alt="" width="56" height="56"><h2>Turn on notifications</h2></header><p>${waiting ? 'Hear right away when a coordinator has approved you. Once you are a member, you also get a reminder before your shifts.' : S.me.coordinator ? 'Hear about an SOS, reports and new members in your ward, and get a reminder before your shifts.' : 'Hear when someone in your ward sends an SOS, and get a reminder before your shifts.'} It also works when the app is closed.</p>
     <p class="hint">Your phone asks for permission next. Tap <b>Allow</b>.</p><p class="warn" role="alert" hidden></p><button class="primary big">Turn on</button><button class="quiet big">Not now</button>`;
   const [yes, no] = box.querySelectorAll('button'), problem = $('.warn', box);
   no.onclick = () => box.close();

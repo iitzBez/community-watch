@@ -354,3 +354,4 @@ progress::-webkit-progress-bar { background: var(--fill); } progress::-webkit-pr
 .myward b { display: block; font-size: 1.15rem; } .myward + .hint { margin-top: 4px; }
 .secretname { overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 body:not([data-view=map]) #view > .away ~ h1 { min-height: 0; margin-right: 0; }
+.incident { scroll-margin-top: 84px; } /* clear of the SOS button after a tap on a notification */

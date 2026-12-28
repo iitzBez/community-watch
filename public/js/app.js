@@ -6,7 +6,7 @@ import { openReport, closeReport, onReportClose, reportStarted, sos, flush } fro
 import { gate, gateBack } from './gate.js';
 import { streetField, setStreets, chosenStreet } from './streets.js';
 import { offerInstall, showInstall } from './install.js';
-import { toCalendar, takeMeThere, canGo, loadWeather, weatherLine, stormLine, credit } from './links.js';
+import { toCalendar, takeMeThere, canGo, loadWeather, weatherLine, stormLine, credit, shareIncident } from './links.js';
 import { checkReminders, offerReminders, pause, turnOn, turnOff } from './reminders.js';
 import { Hub } from './hub.js';
 import { BADGES, badgeAt, foil, who } from './badges.js';
@@ -47,7 +47,7 @@ export async function enter() {
   }
   $('#gate').innerHTML = '';
   if (joined) return draw();
-  if (/^#(approvals|away)$/.test(location.hash)) looking.set(null); else await reopenWard(); // those notifications are about their own ward
+  if (/^#(approvals|away|incident-\w+)$/.test(location.hash)) looking.set(null); else await reopenWard(); // those notifications are about their own ward
   joined = true;
   const old = history.state; // set after a reload: stay on the same screen
   if (views[old?.view] && (old.view !== 'coordinator' || S.me.coordinator)) { S.view = old.view; if (section(old.section)) { S.section = old.section; S.choosing = old.choosing; } if (section(old.shift)) ui.section = old.shift; under = old.up ?? []; }
@@ -57,13 +57,15 @@ export async function enter() {
     history.replaceState(history.state, '', '/');
     if (S.me.coordinator) { S.view = 'coordinator'; S.section = null; S.choosing = false; under = [PROFILE]; }
   }
+  const alerted = /^#incident-(\w+)$/.exec(hash)?.[1];
+  if (alerted) { history.replaceState(history.state, '', '/'); S.view = 'incidents'; S.section = null; S.choosing = false; under = []; }
   visited(); if (S.view !== 'map') load(S.view);
   draw();
   initMap(pickSection, locate);
   warmLocation(); setInterval(warmLocation, 60000);
   await connect();
   await refreshAll();
-  ui.ready = true; checkInFirst(true); draw(); celebrate();
+  ui.ready = true; if (alerted) showIncident(alerted); else checkInFirst(true); draw(); celebrate();
   checkReminders(true).then(() => { draw(); return offerReminders(draw); });
   if (!visiting()) zoomTo(S.section ?? S.duty.me?.section ?? S.bookings[0]?.section ?? S.me.sections[0]);
   flush();
@@ -206,6 +208,12 @@ const loadLeaders = async () => { ui.leaders = await api('/leaderboard').catch((
 async function loadBookings() {
   [S.bookings] = await Promise.all([api('/bookings'), loadStats(), S.view === 'shifts' ? loadSlots() : null]);
   draw(); drawMap();
+}
+/** After a tap on the notification about an incident of their own ward. */
+function showIncident(token) {
+  if (S.incidents.find(i => i.token === token)?.closed) ui.filter = 'all';
+  draw();
+  requestAnimationFrame(() => document.getElementById(`i-${token}`)?.scrollIntoView({ block: 'start' }));
 }
 async function loadIncidents() { S.incidents = await api('/incidents'); draw(); drawMap(); }
 async function loadSlots() {
@@ -420,7 +428,7 @@ const views = {
     const list = S.incidents.filter(i => ui.filter === 'all' || !i.closed);
     return html`<h1>Incidents</h1>
       <div class="switch" role="group" aria-label="Show">${[['open', 'Open'], ['all', 'All']].map(([k, v]) => html`<button data-act="filter" data-id="${k}" aria-pressed="${String(ui.filter === k)}">${v}</button>`)}</div>
-      ${list.length ? list.map(i => html`<article class="incident ${i.closed ? 'closed' : i.type}"><header><h2>${i.typeName}</h2><time>${ago(i.created)}</time></header>
+      ${list.length ? list.map(i => html`<article class="incident ${i.closed ? 'closed' : i.type}" id="i-${i.token}"><header><h2>${i.typeName}</h2><time>${ago(i.created)}</time></header>
         <p class="meta">${[i.section && section(i.section)?.name, `${day(i.created)} ${time(i.created)}`].filter(Boolean).join(' · ')} · by ${who({ name: i.by, badge: i.badge })}</p>
         ${(i.inProgress && !i.closed || i.weapons) && html`<p><strong>${[i.inProgress && !i.closed && 'Happening now', i.weapons && 'Weapons seen'].filter(Boolean).join('. ')}</strong></p>`}
         ${i.text && html`<p class="text">${i.text}</p>`}
@@ -428,7 +436,7 @@ const views = {
         ${i.photos.length > 0 && html`<div class="photos">${i.photos.map(p => html`<a href="/i/${i.token}/${p}" target="_blank"><img src="/i/${i.token}/${p}" alt="Photo of the incident" loading="lazy"></a>`)}</div>`}
         <div class="row">${canGo(i) && html`<button class="primary small" data-act="route" data-id="${i.token}">${icon('route')} Take me there</button>`}${i.lat != null && html`<button class="quiet small" data-act="show" data-id="${i.token}">${icon('map')} Show on map</button>`}
           ${i.phone && !i.mine && html`<a class="button quiet small" href="tel:${i.phone}">${icon('phone')} ${i.by}</a>`}
-          ${i.canClose && html`<button class="quiet small" data-act="close" data-id="${i.token}">Close incident</button>`}</div></article>`)
+          ${!i.closed && (i.mine || S.me.coordinator) && shareIncident(i)}${i.canClose && html`<button class="quiet small" data-act="close" data-id="${i.token}">Close incident</button>`}</div></article>`)
         : html`<p>${ui.filter === 'open' ? 'No open incidents.' : 'No incidents have been reported.'} Use Report if you see something.</p>`}`;
   },
 
@@ -443,8 +451,8 @@ const views = {
       <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.home.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
-      <h2>${m.coordinator ? 'Notifications' : 'Shift reminders'}</h2>${S.reminders === 'on' ? html`<p>On. This phone ${m.coordinator && 'tells you when a new member waits for approval, and '}reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
-        <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show reminders. Use Chrome on Android, or Safari on an iPhone.</p>`}
+      <h2>Notifications</h2>${S.reminders === 'on' ? html`<p>On. This phone tells you about an SOS${m.coordinator && ', reports and new members'} in your ward, and reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
+        <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show notifications. Use Chrome on Android, or Safari on an iPhone.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
       <h2>Account</h2><p class="hint">Your live location is only shared while you are checked in, with members of that section and coordinators. It is never stored.</p>
@@ -484,12 +492,12 @@ const views = {
   }
 };
 
-/** Says why this phone does not remind the member of shifts, and what to do about it. Nothing while reminders are on. */
+/** Says why this phone does not tell the member about an SOS or shifts, and what to do about it. Nothing while reminders are on. */
 function reminderNote() {
-  const note = S.me.coordinator ? { off: ['Notifications are off on this phone. Turn them on to hear about new members and your shifts.', 'remind', 'Turn on'], install: ['An iPhone can only tell you about new members and shifts once Watch It is on your home screen.', 'install', 'Show me how'],
-    blocked: ['This phone blocks notifications from Watch It, so you do not hear about new members or shifts. Allow them in the settings of your phone or browser.'] }[S.reminders]
-    : { off: ['Shift reminders are off on this phone.', 'remind', 'Turn on reminders'], install: ['An iPhone can only remind you of shifts once Watch It is on your home screen.', 'install', 'Show me how'],
-    blocked: ['This phone blocks notifications from Watch It, so it cannot remind you of shifts. Allow them in the settings of your phone or browser.'] }[S.reminders];
+  const note = S.me.coordinator ? { off: ['Notifications are off on this phone. Turn them on to hear about an SOS, reports, new members and your shifts.', 'remind', 'Turn on'], install: ['An iPhone can only tell you about an SOS, reports, new members and shifts once Watch It is on your home screen.', 'install', 'Show me how'],
+    blocked: ['This phone blocks notifications from Watch It, so you do not hear about an SOS, reports, new members or shifts. Allow them in the settings of your phone or browser.'] }[S.reminders]
+    : { off: ['Notifications are off on this phone. Turn them on to hear about an SOS in your ward and your shifts.', 'remind', 'Turn on'], install: ['An iPhone can only tell you about an SOS and your shifts once Watch It is on your home screen.', 'install', 'Show me how'],
+    blocked: ['This phone blocks notifications from Watch It, so you do not hear about an SOS or your shifts. Allow them in the settings of your phone or browser.'] }[S.reminders];
   return note && html`<div class="remind"><p>${note[0]}</p>${note[1] && html`<button class="primary small" data-act="${note[1]}">${note[2]}</button>`}</div>`;
 }
 
@@ -765,8 +773,8 @@ const actions = {
     const r = await ask({ title: 'Close this incident?', ok: 'Close incident', fields: [{ name: 'outcome', label: 'What happened in the end? (optional)', type: 'textarea' }] });
     if (r) { await api(`/incidents/${b.dataset.id}/close`, { outcome: r.outcome }); await loadIncidents(); }
   },
-  remind: async () => { drawn = ''; try { await turnOn(text => { const b = $('[data-act=remind]'); if (b) b.textContent = text; }); toast(`${S.me.coordinator ? 'Notifications' : 'Reminders'} are on. A test notification is on its way.`); } finally { draw(); } },
-  unremind: async () => { await turnOff(); draw(); toast(S.me.coordinator ? 'This phone no longer tells you about new members and shifts.' : 'This phone no longer reminds you of shifts.'); },
+  remind: async () => { drawn = ''; try { await turnOn(text => { const b = $('[data-act=remind]'); if (b) b.textContent = text; }); toast(`Notifications are on. A test notification is on its way.`); } finally { draw(); } },
+  unremind: async () => { await turnOff(); draw(); toast('Notifications are off on this phone. You do not hear about an SOS while the app is closed.'); },
   install: () => showInstall(),
   password: async () => {
     const r = await ask({ title: 'Change password', ok: 'Change password', fields: [{ name: 'current', label: 'Current password', type: 'password', autocomplete: 'current-password' }, { name: 'password', label: 'New password', type: 'password', autocomplete: 'new-password' }], body: passwordRules(), check: () => { checkPassword($('#dialog [name=password]').value); } });
@@ -885,6 +893,7 @@ function drawTestBar() {
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { goHome(); under = []; S.section = null; go('map'); drawMap(); } // a tap on a reminder
+    if (e.data?.incident && joined && !here.report && !pocketOpen()) { goHome(); under = []; S.section = null; go('incidents'); loadIncidents().then(() => showIncident(e.data.incident), () => {}); }
     if (['approval', 'away'].includes(e.data) && joined && S.me.coordinator && !here.report && !pocketOpen()) { if (e.data === 'away') showAway(); goHome(); under = [PROFILE]; go('coordinator'); } });
 }
 boot();

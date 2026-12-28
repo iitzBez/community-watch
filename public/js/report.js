@@ -1,7 +1,8 @@
-// Incident reports. The server passes them on to the Telegram group. Without a connected group only the members are alerted, in the app.
+// Incident reports. The server passes them on to the Telegram group. Without a connected group the members are alerted, and the reporter can share it on WhatsApp.
 import { S, $, html, icon, api, store, toast, now, time } from './core.js';
 import { getFix, lastFix } from './geo.js';
 import { tiles } from './map.js';
+import { shareIncident } from './links.js';
 
 // Keep in step with Types in Incidents.cs
 export const TYPES = {
@@ -148,13 +149,15 @@ function send(r) {
   map?.remove(); map = marker = null;
   el.innerHTML = html`<div class="page done"><div aria-live="assertive"><header><h1 id="r-title"></h1></header><p id="r-state"></p></div>
     ${sos && html`<a class="button danger big" href="tel:112">${icon('phone')} Call 112</a><a class="button quiet big" href="tel:10111">${icon('phone')} Call the police, 10111</a>`}
-    <button class="quiet big" data-r="close">Done</button>${sos && html`<p class="hint">Sent by mistake, or safe again? Close it under Incidents. Members and the Telegram group then see that it is over.</p>`}</div>`;
+    ${shareIncident({ ...r, typeName: TYPES[r.type], created: r.at }, 'quiet big')}<button class="quiet big" data-r="close">Done</button>
+    <p class="hint">WhatsApp opens with the message ready. Choose your ward's group and tap Send. Everyone in that group then sees ${sos ? 'your' : 'the'} location.</p>${sos && html`<p class="hint">Sent by mistake, or safe again? Close it under Incidents. Everyone who was told then hears that it is over.</p>`}</div>`;
   const show = (title, text) => { if ($('#r-title').textContent !== title) $('#r-title').textContent = title; if ($('#r-state').textContent !== text) $('#r-state').textContent = text; };
   const states = {
     phone: () => show(`Sending your ${what}`, S.online && navigator.onLine && Date.now() - from < 4000 ? 'One moment.' : `No connection. It is sent by itself as soon as you have signal, so keep the app open.${sos ? ' Call 112 now: that works on any network.' : ''}`),
     waiting: () => show(`Sending your ${what}`, `All watch members have been alerted. ${telegram()} on Telegram has not confirmed it yet, and we keep trying.`),
     sent: at => show(sos ? 'Your SOS was sent' : 'Report sent', `${telegram()} got it on Telegram at ${time(at)}. All watch members have been alerted.`),
-    off: () => show(telegram() ? 'Not sent to Telegram' : 'Watch members alerted', `All watch members have been alerted in the app, but ${telegram() ? 'the Telegram group did not get it' : 'no Telegram group is connected'}.${sos ? ' Call 112 now.' : ' Tell your coordinator.'}`),
+    off: () => telegram() ? show('Not sent to Telegram', `All watch members have been alerted in the app, but the Telegram group did not get it.${sos ? ' Call 112 now.' : ' Tell your coordinator.'}`)
+      : show(sos ? 'Your SOS was sent' : 'Report sent', sos ? 'It alerts watch members who have the app open or notifications on. Call 112 now, because help from them is not certain.' : 'Watch members see it under Incidents. Coordinators who have notifications on are told right away.'),
     lost: () => show(`Your ${what} was not saved`, sos ? 'Call 112 now.' : 'Please report it again.')
   };
   states.phone();

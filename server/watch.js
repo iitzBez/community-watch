@@ -380,6 +380,9 @@ export class Watch extends DurableObject {
   /** Tells coordinators about members who wait for approval, and those members what was decided, one run at a time. */
   tell() { return this.telling ??= Promise.all([push.tellMembers(this), push.tellCoordinators(this)]).catch(e => { console.error(e.stack ?? e); this.tellAgain = now() + 60; }).finally(() => { this.telling = null; this.schedule(); }); }
 
+  /** Tells members about an SOS and coordinators about other incidents, one run at a time. */
+  alert() { return this.alerting ??= push.sendAlerts(this).catch(e => console.error(e.stack ?? e)).finally(() => { this.alerting = null; this.schedule(); }); }
+
   // ---------------------------------------------------------------- clean-up
   /** A running timer stops Cloudflare from putting the server to sleep, which would drop positions, calls and radio turns. */
   keepAwake() { this.timer ??= setInterval(() => this.tick(), 3000); }
@@ -394,7 +397,7 @@ export class Watch extends DurableObject {
   /** Wakes the server when the next patrol runs out, a message or notification must go out or a photo without a report is a day old, even if nobody is connected. */
   schedule() {
     const orphan = this.one('SELECT MIN(created) t FROM photos WHERE token NOT IN (SELECT token FROM incidents)').t;
-    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, issues.nextCleanUp(this), this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this), push.nextApproval(this));
+    const next = Math.min(...[...this.duty.values()].map(d => d.patrol.ends), orphan ? orphan + DAY : Infinity, issues.nextCleanUp(this), this.one('SELECT MIN(next) t FROM outgoing').t ?? Infinity, push.nextReminder(this), push.nextApproval(this), push.nextAlert(this));
     if (next < Infinity) this.ctx.storage.setAlarm(Math.max(next, now()) * 1000 + 1000); else this.ctx.storage.deleteAlarm();
   }
   async alarm() {
@@ -403,7 +406,8 @@ export class Watch extends DurableObject {
     for (const [user, d] of [...this.duty]) if (d.patrol.ends <= t) this.endPatrol(user);
     for (const { id } of this.all('SELECT id FROM photos WHERE created<=? AND token NOT IN (SELECT token FROM incidents)', t - DAY)) this.deletePhoto(id);
     issues.cleanUp(this);
-    await Promise.all([this.remind(), this.tell(), this.deliver()]); // these also set the next alarm
+    // These also set the next alarm. Reminders wait a moment while there are alerts, because the free plan limits how much goes out at a time.
+    await Promise.all(push.nextAlert(this) <= now() ? [this.alert(), this.deliver()] : [this.remind(), this.tell(), this.deliver()]);
   }
   deletePhoto(id) { this.all('DELETE FROM photo_data WHERE id=?', id); this.all('DELETE FROM photos WHERE id=?', id); }
 }

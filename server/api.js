@@ -63,7 +63,7 @@ function removeMember(w, u) {
   w.ctx.storage.transactionSync(() => {
     w.all('DELETE FROM outgoing WHERE token IN (SELECT token FROM incidents WHERE user_id=?)', u.id);
     for (const { id } of w.all('SELECT id FROM photos WHERE user_id=? OR token IN (SELECT token FROM incidents WHERE user_id=?)', u.id, u.id)) w.deletePhoto(id);
-    for (const table of ['members', 'bookings', 'patrols', 'incidents', 'push']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
+    for (const table of ['members', 'bookings', 'patrols', 'incidents', 'push', 'alerts']) w.all(`DELETE FROM ${table} WHERE user_id=?`, u.id);
     w.all('DELETE FROM decisions WHERE member=?', u.id);
     w.all('DELETE FROM users WHERE id=?', u.id);
   });
@@ -240,8 +240,8 @@ const routes = [
     if (b.off) { w.all('DELETE FROM push WHERE user_id=? AND endpoint=?', u.id, text(b.endpoint)); return {}; }
     const { known } = await push.subscribe(w, u, b, url.origin);
     if (known && !b.test) return {};
-    const { sent } = await push.notify(w, u.id, u.status !== 'active' ? { title: 'Notifications are on', body: 'This phone tells you as soon as a coordinator has approved you.', tag: 'shift' } : u.coordinator ? { title: 'Notifications are on', body: 'This phone tells you when a new member waits for approval, and reminds you of your shifts.', tag: 'shift' }
-      : { title: 'Shift reminders are on', body: 'This phone reminds you 30 minutes before a shift, and when it starts.', tag: 'shift' }, 300, { only: new URL(b.endpoint).href, anyone: true });
+    const { sent } = await push.notify(w, u.id, u.status !== 'active' ? { title: 'Notifications are on', body: 'This phone tells you as soon as a coordinator has approved you.', tag: 'shift' } : u.coordinator ? { title: 'Notifications are on', body: 'This phone tells you about an SOS, reports and new members in your ward, and reminds you of your shifts.', tag: 'shift' }
+      : { title: 'Notifications are on', body: 'This phone tells you about an SOS in your ward, and reminds you of your shifts.', tag: 'shift' }, 300, { only: new URL(b.endpoint).href, anyone: true });
     if (!sent) throw new Fail('The reminder service did not answer. Try again in a minute.', 502);
     return {};
   }, 'user'],
@@ -375,6 +375,7 @@ const routes = [
       clip(b.people, 500), clip(b.vehicle, 300), clip(b.direction, 300), clip(b.street, 200), b.inProgress ? 1 : 0, b.weapons ? 1 : 0, at.lat ?? null, at.lon ?? null, at.accuracy ?? null, now());
     if (added) {
       w.sendArea(u.area, 'incident', b.token, true, u.id, u.area);
+      push.alertWard(w, u, b.token, b.type);
       telegram.enqueue(w, u.area, b.token, 'report', b);
       for (const { id } of w.all('SELECT id FROM photos WHERE token=? ORDER BY created', b.token)) telegram.enqueue(w, u.area, b.token, 'photo', { ref: id });
     }
@@ -413,6 +414,7 @@ const routes = [
     if (!w.one('UPDATE incidents SET closed=?, outcome=? WHERE token=? AND area=? AND closed IS NULL AND (user_id=? OR ?) RETURNING id', now(), clip(b.outcome, 500), p.token, u.area, u.id, u.coordinator)) throw notFound();
     w.sendArea(u.area, 'incident', p.token, false, u.id, u.area);
     const i = w.one('SELECT type, sent FROM incidents WHERE token=?', p.token); // the group only hears about the end of an SOS it was told about
+    push.endAlert(w, p.token, i.type, u.id);
     if (i.type === 'emergency' && (i.sent || telegram.waiting(w, p.token))) telegram.enqueue(w, u.area, p.token, 'closed', { ref: u.id });
     return {};
   }],
