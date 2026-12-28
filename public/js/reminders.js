@@ -22,13 +22,15 @@ const subscribe = (pushManager, options, step) => within(new Promise((yes, no) =
     if (turn < 3) setTimeout(ask, turn * 9000); // not too often: every answer gives a new address
   };
   ask();
-}), 40, LOST);
+}), 60, LOST);
 
-async function register(test, step = () => {}) {
+/** test: also send a test notification. fresh: throw away the phone's address and ask for a new one. Resolves to true when the address is new. */
+async function register(test, step = () => {}, fresh = false) {
   step('Step 2 of 4: starting');
   const key = bytes(S.config.pushKey), { pushManager } = await within(navigator.serviceWorker.ready, 15, 'Watch It is still loading on this phone. Close the app, open it again and try once more.');
   let sub = await within(pushManager.getSubscription(), 8, LOST).catch(() => null);
-  if (sub && !same(sub.options.applicationServerKey, key)) { await within(sub.unsubscribe(), 8, LOST).catch(() => {}); sub = null; }
+  if (sub && (fresh || !same(sub.options.applicationServerKey, key))) { await within(sub.unsubscribe(), 8, LOST).catch(() => {}); sub = null; }
+  const isNew = !sub;
   sub ??= await subscribe(pushManager, { userVisibleOnly: true, applicationServerKey: key }, step);
   step('Step 4 of 4: sending a test');
   const { endpoint, keys } = sub.toJSON();
@@ -36,6 +38,7 @@ async function register(test, step = () => {}) {
   const before = store.get('pushAddress');
   store.set('pushAddress', endpoint);
   if (before && before !== endpoint) await api('/me/push', { endpoint: before, off: true }).catch(() => {}); // no longer used by this phone
+  return isNew;
 }
 
 // Lists of members kept on this phone, because more than one account can be used on it. Older versions saved one member, or true.
@@ -64,23 +67,51 @@ export async function turnOn(step) {
   const answer = await within(Notification.requestPermission(), 60, 'Your phone is still waiting for an answer. Tap Allow, or allow notifications for Watch It in the settings of your phone, then try again.');
   if (answer !== 'granted') { await checkReminders(); throw new Error(answer === 'denied' ? 'This phone blocks notifications from Watch It. Allow them in its settings, then try again.' : 'Notifications stay off, because they were not allowed.'); }
   S.test = 'waiting'; clearTimeout(testTimer); // before sending, because it can arrive before the server has answered
-  try { await register(true, step); } catch (e) { S.test = null; if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
+  let isNew; testFrom = Date.now(); problem = null;
+  try { isNew = await register(true, step); } catch (e) { S.test = null; if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
   remember('reminders', S.me.id);
-  if (S.test === 'waiting') testTimer = setTimeout(() => tested('lost'), 45000); // a late new address can take half a minute
+  if (S.test === 'waiting') testTimer = isNew ? setTimeout(lost, 45000) : setTimeout(renew, 15000); // a late new address can take half a minute
   await checkReminders();
 }
 
-/** Whether the test notification really came: S.test is waiting, arrived or lost. The profile says what to do about it. */
-let testTimer;
-const tested = result => { clearTimeout(testTimer); S.test = result; dispatchEvent(new Event('tested')); };
+/** Whether the test notification really came: S.test is waiting, renewing, arrived, hidden or lost. The profile says what to do about it. */
+let testTimer, testFrom, problem;
+let testTook;
+const tested = result => { clearTimeout(testTimer); S.test = result; testTook = ['arrived', 'hidden'].includes(result) && Math.max(1, Math.round((Date.now() - testFrom) / 1000)); dispatchEvent(new Event('tested')); };
 if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
   if (!e.data?.arrived || !S.test) return;
-  if (e.data.problem) console.error(e.data.problem);
-  tested('arrived');
+  problem = e.data.problem;
+  tested(e.data.shown ? 'arrived' : 'hidden');
 });
-export const testNote = () => ({ waiting: 'The test notification is on its way.',
+/** The push service takes messages for an address that no longer works without saying so. So when nothing comes, the phone gets a new address and one more test. */
+async function renew() {
+  tested('renewing');
+  for (let tries = 1; ; tries++) try { await register(true, undefined, true); break; } catch (e) { // a new address is sometimes refused at first
+    console.error(e);
+    if (S.test !== 'renewing') return;
+    if (tries === 3) return lost();
+    await new Promise(r => setTimeout(r, 4000));
+  }
+  if (S.test === 'renewing') testTimer = setTimeout(lost, 45000);
+}
+/** Nothing came. A notification made on the phone itself then shows whether the phone hides them or does not receive them. */
+async function lost() {
+  tested('lost');
+  try { await (await navigator.serviceWorker.ready).showNotification('Direct test', { body: 'Your phone can show notifications from Watch It.', tag: 'direct', icon: '/icons/icon-192.png', vibrate: [300, 150, 300] }); } catch (e) { console.error(e); }
+}
+/** One line to read out or send as a screenshot when someone needs help. */
+const details = () => {
+  const ua = navigator.userAgent, browser = /SamsungBrowser\/\d+|Firefox\/\d+|EdgA?\/\d+|Chrome\/\d+|Version\/\d+/.exec(ua)?.[0] ?? 'unknown browser';
+  let service = 'no address'; try { service = new URL(store.get('pushAddress')).hostname; } catch { /* none yet */ }
+  return `${browser}, ${installed() ? 'installed' : 'in the browser'}, ${service}${testTook ? `, ${testTook} s` : ''}${problem ? `, ${problem}` : ''}`;
+};
+export const testNote = () => S.test && html`${NOTES[S.test]}${['arrived', 'hidden', 'lost'].includes(S.test) && html`<br>For help, send a screenshot of this: ${S.test}, ${details()}.`}`;
+const NOTES = { waiting: 'The test notification is on its way.',
   arrived: 'The test notification reached this phone. Do you not see it? Swipe down from the top of the screen. If it is not there, allow notifications for Watch It and for your browser in the settings of the phone, and turn off Do not disturb.',
-  lost: 'The test notification has not reached this phone yet. Turn off battery saving for your browser, or switch between Wi-Fi and mobile data. Then send a test again.' })[S.test];
+  hidden: 'The test notification reached this phone, but the phone did not show it. Allow notifications for Watch It and for your browser in the settings of the phone, then send a test again.',
+  renewing: 'The test did not come, so this phone is getting a new address and one more test. Keep the app open for a minute.',
+  lost: 'The test did not reach this phone, also not with a new address. A notification called "Direct test" was just made on the phone itself. If you see that one, your phone shows notifications but does not receive them: turn off battery saving and any VPN or ad blocker, and switch between Wi-Fi and mobile data. If you do not see it, your phone hides them: allow notifications for Watch It and for your browser in its settings, and turn off Do not disturb.' };
+
 /** For signing out: nothing more arrives on this phone until this member signs in again. */
 export async function pause() {
   const sub = able() && await current().catch(() => null);
