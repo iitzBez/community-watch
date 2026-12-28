@@ -7,7 +7,7 @@ import { gate, gateBack } from './gate.js';
 import { streetField, setStreets, chosenStreet } from './streets.js';
 import { offerInstall, showInstall } from './install.js';
 import { toCalendar, takeMeThere, canGo, loadWeather, weatherLine, stormLine, credit, shareIncident } from './links.js';
-import { checkReminders, offerReminders, pause, turnOn, turnOff } from './reminders.js';
+import { checkReminders, offerReminders, pause, turnOn, turnOff, testNote } from './reminders.js';
 import { Hub } from './hub.js';
 import { BADGES, badgeAt, foil, who } from './badges.js';
 import { issueCard, issueOpen, openIssue, closeIssue } from './issues.js';
@@ -451,7 +451,7 @@ const views = {
       <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.home.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
-      <h2>Notifications</h2>${S.reminders === 'on' ? html`<p>On. This phone tells you about an SOS${m.coordinator && ', reports and new members'} in your ward, and reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>
+      <h2>Notifications</h2>${S.reminders === 'on' ? html`<p>On. This phone tells you about an SOS${m.coordinator && ', reports and new members'} in your ward, and reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>${testNote() && html`<p class="hint" role="status">${testNote()}</p>`}
         <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show notifications. Use Chrome on Android, or Safari on an iPhone.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
@@ -890,6 +890,7 @@ function drawTestBar() {
   bar.innerHTML = html`<label>Test mode. Pretend location <select data-change="pretend"><option value="real">Off, use real GPS</option><option value="home">At my home street</option><option value="walk">Walking my section</option><option value="far">Far away, in the city centre</option></select></label>`;
 }
 
+addEventListener('tested', () => { if (joined) { draw(); if (S.test === 'lost') toast('The test notification has not arrived yet. See Notifications in your profile.', 'bad'); } });
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
   navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'shift' && joined && !here.report && !pocketOpen()) { goHome(); under = []; S.section = null; go('map'); drawMap(); } // a tap on a reminder

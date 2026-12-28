@@ -17,8 +17,9 @@ const subscribe = (pushManager, options, step) => within(new Promise((yes, no) =
     if (done) return;
     const turn = ++last;
     step(`Step 3 of 4: notification service${turn > 1 ? `, try ${turn}` : ''}`);
-    pushManager.subscribe(options).then(sub => { done = true; yes(sub); }, e => { if (turn === last) { done = true; no(e); } }); // the end of an earlier request says nothing about the newest
-    if (turn < 5) setTimeout(ask, 7000);
+    // A late answer to an earlier request gives the phone a new address, and the one saved first stops working. So the new one is saved then.
+    pushManager.subscribe(options).then(sub => { if (done) return register(true).catch(e => console.error(e)); done = true; yes(sub); }, e => { if (turn === last) { done = true; no(e); } }); // the end of an earlier request says nothing about the newest
+    if (turn < 3) setTimeout(ask, turn * 9000); // not too often: every answer gives a new address
   };
   ask();
 }), 40, LOST);
@@ -32,6 +33,9 @@ async function register(test, step = () => {}) {
   step('Step 4 of 4: sending a test');
   const { endpoint, keys } = sub.toJSON();
   await within(api('/me/push', { endpoint, key: keys.p256dh, auth: keys.auth, test }), 25, 'Watch It did not answer. Check your connection and try again.');
+  const before = store.get('pushAddress');
+  store.set('pushAddress', endpoint);
+  if (before && before !== endpoint) await api('/me/push', { endpoint: before, off: true }).catch(() => {}); // no longer used by this phone
 }
 
 // Lists of members kept on this phone, because more than one account can be used on it. Older versions saved one member, or true.
@@ -59,10 +63,24 @@ export async function turnOn(step) {
   step('Step 1 of 4: asking your phone');
   const answer = await within(Notification.requestPermission(), 60, 'Your phone is still waiting for an answer. Tap Allow, or allow notifications for Watch It in the settings of your phone, then try again.');
   if (answer !== 'granted') { await checkReminders(); throw new Error(answer === 'denied' ? 'This phone blocks notifications from Watch It. Allow them in its settings, then try again.' : 'Notifications stay off, because they were not allowed.'); }
-  try { await register(true, step); } catch (e) { if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
+  S.test = 'waiting'; clearTimeout(testTimer); // before sending, because it can arrive before the server has answered
+  try { await register(true, step); } catch (e) { S.test = null; if (e.status === undefined) { console.error(e); throw new Error('This browser could not turn on reminders. Try again, or use Chrome or Safari.'); } throw e; }
   remember('reminders', S.me.id);
+  if (S.test === 'waiting') testTimer = setTimeout(() => tested('lost'), 45000); // a late new address can take half a minute
   await checkReminders();
 }
+
+/** Whether the test notification really came: S.test is waiting, arrived or lost. The profile says what to do about it. */
+let testTimer;
+const tested = result => { clearTimeout(testTimer); S.test = result; dispatchEvent(new Event('tested')); };
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => {
+  if (!e.data?.arrived || !S.test) return;
+  if (e.data.problem) console.error(e.data.problem);
+  tested('arrived');
+});
+export const testNote = () => ({ waiting: 'The test notification is on its way.',
+  arrived: 'The test notification reached this phone. Do you not see it? Swipe down from the top of the screen. If it is not there, allow notifications for Watch It and for your browser in the settings of the phone, and turn off Do not disturb.',
+  lost: 'The test notification has not reached this phone yet. Turn off battery saving for your browser, or switch between Wi-Fi and mobile data. Then send a test again.' })[S.test];
 /** For signing out: nothing more arrives on this phone until this member signs in again. */
 export async function pause() {
   const sub = able() && await current().catch(() => null);
