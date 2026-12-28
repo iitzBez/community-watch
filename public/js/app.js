@@ -5,7 +5,7 @@ import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
 import { streetField, setStreets, chosenStreet } from './streets.js';
-import { offerInstall, showInstall } from './install.js';
+import { offerInstall, showInstall, samsung, chromeButton } from './install.js';
 import { toCalendar, takeMeThere, canGo, loadWeather, weatherLine, stormLine, credit, shareIncident } from './links.js';
 import { checkReminders, offerReminders, pause, turnOn, turnOff, testNote } from './reminders.js';
 import { Hub } from './hub.js';
@@ -451,7 +451,7 @@ const views = {
       <h2>Your patrols</h2>${historyOf('me')}
       <h2>Your sections in ${S.home.name}</h2>${m.sections.length ? html`<ul class="list">${m.sections.map(id => html`<li>${tag(id)}<div><b>${section(id).name}</b><br><small>${streetNames(id)}</small></div>
         <button class="quiet small" data-act="pick" data-id="${id}">Show</button><button class="quiet small" data-act="leave" data-id="${id}">Leave</button></li>`)}</ul>` : html`<p>None yet. Tap a number on the map to choose one.</p>`}
-      <h2>Notifications</h2>${S.reminders === 'on' ? html`<p>On. This phone tells you about an SOS${m.coordinator && ', reports and new members'} in your ward, and reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>${testNote() && html`<p class="hint" role="status">${testNote()}</p>`}
+      <h2>Notifications</h2>${S.reminders === 'on' ? html`<p>On. This phone tells you about an SOS${m.coordinator && ', reports and new members'} in your ward, and reminds you 30 minutes before a shift, and when it starts, also when the app is closed.</p>${testNote() && html`<p class="hint" role="status">${testNote()}</p>`}${samsung && chromeNote()}
         <div class="row"><button class="quiet small" data-act="remind">Send a test</button><button class="quiet small" data-act="unremind">Turn off</button></div>` : reminderNote() || html`<p>This browser cannot show notifications. Use Chrome on Android, or Safari on an iPhone.</p>`}
       <h2>Emergency numbers</h2><ul class="list"><li><div>Police</div><a class="button quiet small" href="tel:10111">10111</a></li><li><div>Ambulance and fire</div><a class="button quiet small" href="tel:10177">10177</a></li>
         <li><div>Any emergency, from a cellphone</div><a class="button quiet small" href="tel:112">112</a></li></ul>
@@ -492,8 +492,10 @@ const views = {
   }
 };
 
+const chromeNote = more => html`<div class="remind"><p>Samsung Browser may not show notifications from Watch It, so you could miss an SOS. Use Watch It in Chrome instead.</p>${chromeButton()}${more}</div>`;
 /** Says why this phone does not tell the member about an SOS or shifts, and what to do about it. Nothing while reminders are on. */
 function reminderNote() {
+  if (samsung && S.reminders === 'off') return chromeNote(html`<button class="quiet small" data-act="remind">Turn on here anyway</button>`);
   const note = S.me.coordinator ? { off: ['Notifications are off on this phone. Turn them on to hear about an SOS, reports, new members and your shifts.', 'remind', 'Turn on'], install: ['An iPhone can only tell you about an SOS, reports, new members and shifts once Watch It is on your home screen.', 'install', 'Show me how'],
     blocked: ['This phone blocks notifications from Watch It, so you do not hear about an SOS, reports, new members or shifts. Allow them in the settings of your phone or browser.'] }[S.reminders]
     : { off: ['Notifications are off on this phone. Turn them on to hear about an SOS in your ward and your shifts.', 'remind', 'Turn on'], install: ['An iPhone can only tell you about an SOS and your shifts once Watch It is on your home screen.', 'install', 'Show me how'],

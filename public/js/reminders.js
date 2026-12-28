@@ -1,6 +1,6 @@
 // Shift reminders on this phone, also while the app is closed. The server decides when to send them (server/push.js), sw.js shows them.
 import { S, $, api, html, store, toast, ApiError } from './core.js';
-import { ios, installed, quietMoment } from './install.js';
+import { ios, installed, samsung, quietMoment } from './install.js';
 
 const able = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!S.config?.pushKey;
 const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -121,7 +121,7 @@ export async function pause() {
 /** Asks each member once on each phone while someone waits for approval, and once more the first time they come into the app there. An iPhone can only do this once the app is installed. */
 export async function offerReminders(changed) {
   const box = $('#notify'), id = S.me.id, waiting = S.me.status === 'pending', asked = waiting ? 'waitingAsked' : 'remindersAsked';
-  if (S.reminders !== 'off' || has(asked, id)) return;
+  if (samsung || S.reminders !== 'off' || has(asked, id)) return; // Samsung Browser: install.js sends them to Chrome
   await quietMoment();
   if (S.reminders !== 'off' || S.me?.id !== id || (S.me.status === 'pending') !== waiting || has(asked, id)) return; // turned on, signed out or approved meanwhile
   box.innerHTML = html`<header><img src="/icons/icon-192.png" alt="" width="56" height="56"><h2>Turn on notifications</h2></header><p>${waiting ? 'Hear right away when a coordinator has approved you. Once you are a member, you also get a reminder before your shifts.' : S.me.coordinator ? 'Hear about an SOS, reports and new members in your ward, and get a reminder before your shifts.' : 'Hear when someone in your ward sends an SOS, and get a reminder before your shifts.'} It also works when the app is closed.</p>
