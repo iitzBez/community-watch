@@ -476,7 +476,7 @@ const views = {
       ${!m.streetListed && html`<p class="warn">This street is not on the map. Check the address yourself.</p>`}${m.sameAddress.length > 0 && html`<p class="warn">Same address as ${m.sameAddress.join(', ')}.</p>`}
       <div class="row">${m.status === 'pending' ? html`${act(m, 'approve', 'Approve', 'primary')}${act(m, 'reject', 'Reject')}` : m.id === S.me.id ? html`<span class="meta">This is you</span>` : html`
         ${m.status === 'active' && html`${act(m, m.coordinator ? 'demote' : 'promote', m.coordinator ? 'Remove as coordinator' : 'Make coordinator')}${act(m, 'suspend', 'Suspend')}`}
-        ${m.status === 'suspended' && html`${act(m, 'reinstate', 'Reinstate')}${act(m, 'delete', 'Delete', 'quiet bad')}`}${m.status === 'rejected' && act(m, 'approve', 'Approve after all')}${m.status === 'unverified' && html`${act(m, 'approve', 'Approve without GPS check', 'primary')}${act(m, 'reject', 'Reject')}`}
+        ${m.status === 'suspended' && html`${act(m, 'reinstate', 'Reinstate')}${act(m, 'delete', 'Delete', 'quiet bad')}`}${m.status === 'rejected' && html`${act(m, 'approve', 'Approve after all')}${act(m, 'delete', 'Delete', 'quiet bad')}`}${m.status === 'unverified' && html`${act(m, 'approve', 'Approve without GPS check', 'primary')}${act(m, 'reject', 'Reject')}`}
         ${act(m, 'password', 'Reset password')}`}${act(m, 'address', 'Correct address')}${act(m, 'move', 'Move to another ward')}</div>
       ${m.status !== 'pending' && html`<h4>Patrols since joining</h4>${historyOf(m.id)}`}`;
     const names = { active: 'Active', unverified: 'Still has to do the GPS check', suspended: 'Suspended', rejected: 'Rejected' };
@@ -810,7 +810,7 @@ const actions = {
     if (what === 'address') return correctAddress(m, name);
     if (what === 'move') return moveMember(m, name);
     const sure = { approve: !m.gpsAt && [`Approve ${name} without the GPS check?`, `Nothing shows that they live at ${m.house} ${m.street}. Approve only if you have checked who they are.`], reject: [`Reject ${name}?`, 'They cannot use the app.'], suspend: [`Suspend ${name}?`, 'They lose access now and their shifts are cancelled.'], promote: [`Make ${name} a coordinator?`, 'They can approve and suspend members, see addresses and numbers, and change the settings, in every ward.'],
-      delete: [`Delete ${name}?`, 'This removes their details, shifts, patrols, reports and photos. It cannot be undone. Reports already sent to Telegram stay there. They can register again with the same number, but then need a coordinator to approve them. To keep someone out, leave them suspended. Their name stays in Coordinator actions for a year.'],
+      delete: [`Delete ${name}?`, `This removes their details, shifts, patrols, reports and photos. It cannot be undone. Reports already sent to Telegram stay there. They can register again with the same number, but then need a coordinator to approve them. To keep someone out, leave them ${m.status}. Their name stays in Coordinator actions for a year.`],
       password: [`Reset the password of ${name}?`, 'You get a temporary password to give to them. Make sure you are really talking to this person.'] }[what];
     const fields = ['password', 'promote', 'delete'].includes(what) ? myPassword : [];
     const answer = sure && await ask({ title: sure[0], text: sure[1], ok: what === 'delete' ? 'Delete member' : 'Yes, continue', danger: !['promote', 'approve'].includes(what), fields });

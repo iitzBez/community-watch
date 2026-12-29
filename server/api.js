@@ -505,7 +505,7 @@ const routes = [
       promote: [['active'], 'coordinator=1'],
       demote: [['active'], 'coordinator=0'],
       password: [[m.status], ''],
-      delete: [['suspended'], '']
+      delete: [['suspended', 'rejected'], '']
     };
     const [from, change] = Object.hasOwn(actions, p.action) ? actions[p.action] : [[]];
     if (!from.includes(m.status)) throw new Fail('That is not possible for this member right now. Reload and try again.', 409);
