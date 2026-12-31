@@ -157,6 +157,9 @@ body:not([data-view=map]) #logo { display: none; }
 .offline { background: var(--ink); color: var(--bg); padding: 10px 14px 8px; border-radius: 10px; font-weight: 600; }
 .num { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding: 2px 5px 0; border-radius: 7px; color: #fff; font-weight: 800; font-variant-numeric: tabular-nums; vertical-align: middle; flex: none; }
 
+/* The section colours, the same as "palette" in map.js */
+.hue0 { background: #6b4bb8; } .hue1 { background: #0f7f86; } .hue2 { background: #b0561c; } .hue3 { background: #2f62b5; } .hue4 { background: #a03a77; } .hue5 { background: #4f7a22; }
+
 /* ---- lists */
 .list li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .list li > div { flex: 1; min-width: 0; }

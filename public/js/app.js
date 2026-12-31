@@ -1,6 +1,6 @@
 import { passwordRules, checkPassword, S, $, html, icon, api, store, toast, ask, busy, now, SLOT, EARLY, time, day, dayLong, weekday, dayNum, iso, ago, left, section, streetsOf, cityOf, streetName, plural, visiting, liveMap } from './core.js';
 import { getFix, lastFix, follow, pretend } from './geo.js';
-import { initMap, showArea, drawMap, drawPeople, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, colour } from './map.js';
+import { initMap, showArea, drawMap, drawPeople, showMe, centreOn, zoomTo, zoomLive, flyTo, refreshSize, hue } from './map.js';
 import { radio, initRadio, talk, stopTalking, dial, beep, unlock } from './radio.js';
 import { openReport, closeReport, onReportClose, reportStarted, sos, flush } from './report.js';
 import { gate, gateBack } from './gate.js';
@@ -302,7 +302,7 @@ function shifts() {
   }
   return out.filter(s => s.end > now());
 }
-const tag = id => html`<b class="num" style="background:${colour(id)}">${section(id).number}</b>`;
+const tag = id => html`<b class="num ${hue(id)}">${section(id).number}</b>`;
 /** The streets of a section on one line, for recognising it. */
 const streetNames = id => streetsOf(id).map(streetName).sort().join(', ');
 

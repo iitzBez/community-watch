@@ -162,7 +162,7 @@ export class Watch extends DurableObject {
     for (const s of open.slice(0, Math.max(0, open.length - MAX_SOCKETS + 1))) s.close(4002, 'too many connections');
     this.ctx.acceptWebSocket(server, [u.id]);
     server.serializeAttachment({ user: u.id, area: u.area, at: Date.now(), expires: u.expires, mac: u.mac, id: randomHex(8) });
-    return new Response(null, { status: 101, webSocket: client });
+    return new Response(null, { status: 101, webSocket: client, headers: { 'Strict-Transport-Security': 'max-age=31536000' } });
   }
 
   /** Open connections of one member, or of everyone. A connection does not outlive the sign-in it was made with. */

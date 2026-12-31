@@ -5,7 +5,7 @@ import { canGo } from './links.js';
 
 const L = window.L;
 let map, onPick, edge, streets = [], badges = {}, people = {}, pins = [], pinned = '[]', me, around, colours = {}, outline = [];
-// Neighbouring sections never share a colour.
+// Neighbouring sections never share a colour. The same six are in app.css.
 const palette = ['#6b4bb8', '#0f7f86', '#b0561c', '#2f62b5', '#a03a77', '#4f7a22'];
 
 export const tiles = m => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -25,7 +25,8 @@ function assignColours() {
     colours[s.id] = palette.find(c => !nearby.includes(c)) ?? palette[s.number % palette.length];
   }
 }
-export const colour = id => colours[id];
+/** The same colour as a class (see app.css), because the page does not allow styles inside its HTML. */
+export const hue = id => `hue${palette.indexOf(colours[id])}`;
 
 export function initMap(pick, onLocate) {
   onPick = pick;
@@ -88,7 +89,7 @@ export function drawMap() {
   }
   for (const s of S.area.sections) {
     const el = badges[s.id].getElement(), st = S.stats[s.id];
-    if (!el.firstChild) el.innerHTML = `<b style="background:${colours[s.id]}">${s.number}</b>`;
+    if (!el.firstChild) el.innerHTML = `<b class="${hue(s.id)}">${s.number}</b>`;
     el.classList.toggle('duty', !!st?.onDuty);
     el.classList.toggle('dim', live ? !live.has(s.id) : !!chosen && s.id !== chosen);
   }
